@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Campus Lounges — Find a lounge inside the university</title>
+<meta name="description" content="Choose a lounge inside the university. See menus, prices and availability, and follow the map to find it." />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="vendor/leaflet.css" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#" data-nav="home"><span class="brand-mark">CL</span> Campus Lounges</a>
+  <nav class="topnav">
+    <button data-nav="home" class="nav-btn is-active">Lounges</button>
+    <button data-nav="map" class="nav-btn">Campus map</button>
+  </nav>
+</header>
+
+<main>
+  <!-- HOME / LIST -->
+  <section id="view-home" class="view is-active">
+    <div class="hero">
+      <p class="eyebrow">Inside the university</p>
+      <h1>Find your lounge.<br />See the menu. Follow the map.</h1>
+      <p class="hero-sub">Choose a lounge, check prices and free seats, then walk there with the map inside this app.</p>
+      <div class="search-row">
+        <input id="search" type="search" placeholder="Search lounge, food, coffee…" aria-label="Search lounges" />
+      </div>
+      <div class="chips" id="filters" role="tablist" aria-label="Filter lounges">
+        <button class="chip is-active" data-filter="all">All</button>
+        <button class="chip" data-filter="open">Open now</button>
+        <button class="chip" data-filter="seats">Seats free</button>
+        <button class="chip" data-filter="quiet">Quiet study</button>
+        <button class="chip" data-filter="food">Food</button>
+        <button class="chip" data-filter="coffee">Coffee</button>
+        <button class="chip" data-filter="low">Low price</button>
+        <button class="chip" data-filter="fav">★ Saved</button>
+      </div>
+      <p class="demo-note">Basic version — lounge names, menus, prices and pins are <strong>sample data</strong> for now. Real data will replace them.</p>
+    </div>
+
+    <div class="section-head">
+      <h2 id="list-title">All lounges</h2>
+      <span id="list-count" class="muted"></span>
+    </div>
+    <div id="cards" class="cards"></div>
+    <p id="empty" class="empty" hidden>No lounge found. Try another search.</p>
+  </section>
+
+  <!-- DETAIL -->
+  <section id="view-detail" class="view">
+    <button class="back-btn" data-nav="home">← All lounges</button>
+    <div id="detail"></div>
+  </section>
+
+  <!-- MAP -->
+  <section id="view-map" class="view">
+    <div class="section-head">
+      <h2>Campus map</h2>
+      <button id="locate-btn" class="small-btn">Use my location</button>
+    </div>
+    <p class="muted map-help">Tap a pin to see the lounge. Tap “Show route” and follow the line from the Main Gate — or from your location.</p>
+    <div id="map"></div>
+    <div id="route-box" class="route-box" hidden></div>
+    <div id="map-list" class="map-list"></div>
+  </section>
+</main>
+
+<footer>
+  <p>Campus Lounges · Basic version · Map © OpenStreetMap contributors</p>
+</footer>
+
+<nav class="bottomnav">
+  <button data-nav="home" class="nav-btn is-active">Lounges</button>
+  <button data-nav="map" class="nav-btn">Map</button>
+</nav>
+
+<script src="vendor/leaflet.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
