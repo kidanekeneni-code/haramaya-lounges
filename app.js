@@ -1,4 +1,4 @@
-// Campus Lounges — basic version app logic.
+// Haramaya Lounges — basic version app logic.
 (function () {
   var lounges = window.LOUNGES || [];
   var state = {

@@ -1,4 +1,4 @@
-// Campus Lounges — sample data for the basic version.
+// Haramaya Lounges — sample data for the basic version.
 // Replace these with real lounge names, menus, prices and locations.
 // Coordinates are sample points around Haramaya University main campus.
 window.CAMPUS_CENTER = [9.4217, 42.0333];

@@ -1,8 +1,8 @@
-# Campus Lounges
+# Haramaya Lounges
 
 **Find your lounge. See the menu. Follow the map.**
 
-Campus Lounges is a web app for students inside the university. A student
+Haramaya Lounges is a web app for students inside Haramaya University. A student
 chooses a lounge, sees its menu, prices and availability, and follows a map
 inside the app to find where the lounge is located.
 
