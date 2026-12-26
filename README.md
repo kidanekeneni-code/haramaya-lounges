@@ -80,13 +80,19 @@ paid ads / paid search favour. These are later increments.
 
 ## Design
 
-Warm cream background, espresso ink, terracotta accent, deep green for
-open/contract/success, Fraunces headings with Inter body text, and photo
-cards. Mobile-first (usable from 360 px, no horizontal scrolling) with a
-bottom bar on phones — Lounges, Offers, Map, Contract, Account — and the
-same sections in the top bar on computers. Owner and admin tools live
-inside Account so the main screens stay clean and not crowded. Simple
-basic English is used in the app.
+Dark artisan style from the owner's reference picture: near-black
+charcoal textured background, cream serif headings (Fraunces), warm tan
+accent buttons, a big round hero photo, centred tan section headings and
+dark photo cards with price first — one best-rated lounge card is
+highlighted in tan. A **Bright mode** in the same layout (warm cream
+background, espresso text, tan accent) is one tap away: the ☀ Bright /
+☾ Dark button in the top bar. The choice is saved on the device; dark is
+the first-visit default. Deep green still marks open/contract/success.
+Mobile-first (usable from 360 px, no horizontal scrolling) with a bottom
+bar on phones — Lounges, Offers, Map, Contract, Account — and the same
+sections in the top bar on computers. Owner and admin tools live inside
+Account so the main screens stay clean and not crowded. Simple basic
+English is used in the app.
 
 ## Sample accounts for testing
 
@@ -139,7 +145,7 @@ What this build is **not** yet:
 | File | What it does |
 | --- | --- |
 | `index.html` | App shell: header, five sections, bottom bar |
-| `styles.css` | Design system (cream, espresso, terracotta, deep green) |
+| `styles.css` | Design system (dark artisan charcoal/tan + bright mode) |
 | `data.js` | Sample seed data: lounges, menus, offers, contract offers, ratings |
 | `app.js` | All application logic, organised by SRS phase/FR groups |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Installable PWA (FR-41) |

@@ -36,6 +36,10 @@ check("expired offers hidden by date check", app.includes("currentOffers"));
 check("balance restricted to contract lounge", app.includes("works only at"));
 check("insufficient balance rejection", app.includes("balance is not enough"));
 check("manifest linked", index.includes("manifest.webmanifest"));
+check("theme toggle in top bar", index.includes('id="theme-toggle"'));
+check("dark default + bright mode saved", index.includes("haramaya-lounges-theme") && app.includes("applyTheme"));
+const css = fs.readFileSync(path.join(root, "styles.css"), "utf8");
+check("dark and bright themes in CSS", css.includes('[data-theme="dark"]') && css.includes('[data-theme="bright"]'));
 check("five sections in nav",
   ["Lounges", "Offers", "Map", "Contract", "Account"].every(s => index.includes(">" + s + "<")));
 ["manifest.webmanifest", "sw.js", "icons/icon-192.png", "icons/icon-512.png",

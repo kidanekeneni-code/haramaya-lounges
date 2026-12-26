@@ -135,13 +135,16 @@ function filteredLounges(){
   });
   return list;
 }
-function loungeCard(l){
+function loungeCard(l,featured){
   var open=isOpen(l),seats=seatState(l),pct=l.seatsTotal?Math.round(l.seatsFree/l.seatsTotal*100):0;
   var fav=DB.favorites.indexOf(l.id)>=0, checked=ui.compare.indexOf(l.id)>=0;
-  return '<article class="card"><div class="card-img"><img src="'+esc(l.image)+'" alt="'+esc(l.name)+' (sample photo)" />'+
+  var avail=l.menu.filter(function(m){return m.available;});
+  var cheap=(avail.length?avail:l.menu).slice().sort(function(a,b){return a.price-b.price;})[0];
+  return '<article class="card'+(featured?" featured":"")+'"><div class="card-img"><img src="'+esc(l.image)+'" alt="'+esc(l.name)+' (sample photo)" />'+
     '<span class="status'+(open?"":" closed")+'">'+(open?"Open now":"Closed")+'</span>'+
     '<button class="fav-btn'+(fav?" is-fav":"")+'" data-fav="'+l.id+'" aria-label="Save '+esc(l.name)+'">★</button></div>'+
-    '<div class="card-body"><h3>'+esc(l.name)+'</h3><p class="tagline">'+esc(l.tagline)+'</p>'+
+    '<div class="card-body">'+(cheap?'<div class="card-price"><span>'+money(cheap.price)+'</span><span class="from">cheapest meal</span></div>':"")+
+    '<h3>'+esc(l.name)+'</h3><p class="tagline">'+esc(l.tagline)+'</p>'+
     '<div class="meta"><span>📍 '+esc(l.area)+'</span><span>🕐 '+hoursText(l)+'</span><span>🚶 '+l.walkMinutes+' min from gate</span></div>'+
     '<div class="meta"><span class="stars">'+starsText(ratingAvg(l.id))+'</span><span>'+ratingText(l.id)+'</span><span>'+priceText(l)+'</span></div>'+
     '<div class="seats '+seats.cls+'"><span>'+seats.label+'</span><span class="seats-bar"><i style="width:'+(open?pct:0)+'%"></i></span></div>'+
@@ -193,9 +196,13 @@ function renderHome(){
   var filters=[["all","All"],["open","Open now"],["seats","Seats free"],["rating4","Rating 4+"],["meal-available","Meal available"],
     ["quiet","Quiet study"],["food","Food"],["coffee","Coffee"],["low","Low price"],["fav","★ Saved"]];
   app.innerHTML=flashHtml()+
-  '<section class="hero"><p class="eyebrow">Inside Haramaya University</p>'+
+  '<section class="hero"><div class="hero-text"><p class="eyebrow">Inside Haramaya University</p>'+
   '<h1>Find your lounge.<br />See the menu. Follow the map.</h1>'+
   '<p class="hero-sub">Choose a lounge, check menu prices and availability, compare offers and contract terms, then walk there with the map.</p>'+
+  '<div class="hero-actions"><button class="btn" id="hero-find" type="button">Find a lounge</button>'+
+  '<a class="btn ghost" href="#/offers">See offers</a></div>'+
+  '</div><figure class="hero-photo"><img src="images/buna-corner.jpg" alt="Buna Corner lounge (sample photo)" />'+
+  '<figcaption>Buna Corner · sample photo</figcaption></figure></section><section class="home-tools">'+
   '<div class="search-row"><input id="search" type="search" placeholder="Search lounge, area or meal…" value="'+esc(ui.search)+'" aria-label="Search lounges and meals" /></div>'+
   '<div class="chips">'+filters.map(function(f){return '<button class="chip'+(ui.filter===f[0]?" is-active":"")+'" data-filter="'+f[0]+'">'+f[1]+'</button>';}).join("")+'</div>'+
   '<div class="toolbar"><label>Sort by<select id="sort">'+
@@ -204,13 +211,19 @@ function renderHome(){
   '</select></label><button class="btn ghost small-btn" id="locate-sort">Use my location for distance</button></div>'+
   '<p class="demo-note"><strong>Sample data:</strong> lounge names, menus, prices, offers, contracts, ratings and pins are sample data for now. Real data will replace them.</p></section>'+
   mealResultsHtml()+compareHtml()+
-  '<div class="section-head"><h2>All lounges</h2><span class="muted">'+list.length+(list.length===1?" lounge":" lounges")+'</span></div>'+
-  (list.length?'<div class="cards">'+list.map(loungeCard).join("")+'</div>':'<p class="empty">No lounge found. Try another search or filter.</p>');
+  '<div class="section-head center"><h2>All lounges</h2><span class="muted">'+list.length+(list.length===1?" lounge":" lounges")+'</span></div>'+
+  (list.length?'<div class="cards">'+list.map(function(l,i){
+      var best=list.reduce(function(a,b){return ratingAvg(b.id)>ratingAvg(a.id)?b:a;},list[0]);
+      return loungeCard(l,l.id===best.id&&i===list.indexOf(best));}).join("")+'</div>'+
+    '<div class="view-all"><a class="btn" href="#/offers">View all offers</a></div>'
+    :'<p class="empty">No lounge found. Try another search or filter.</p>');
   var search=document.getElementById("search");
   search.addEventListener("input",function(){ui.search=search.value;var pos=search.selectionStart;renderHome();
     var s2=document.getElementById("search");s2.focus();try{s2.setSelectionRange(pos,pos);}catch(e){}});
   document.getElementById("sort").addEventListener("change",function(e){ui.sort=e.target.value;renderHome();});
   document.getElementById("locate-sort").addEventListener("click",function(){locate(function(){ui.sort="distance";renderHome();});});
+  document.getElementById("hero-find").addEventListener("click",function(){
+    var s3=document.getElementById("search");s3.scrollIntoView({behavior:"smooth",block:"center"});s3.focus();});
   var cc=document.getElementById("clear-compare");if(cc)cc.addEventListener("click",function(){ui.compare=[];renderHome();});
 }
 function locate(done){
@@ -1050,6 +1063,24 @@ document.addEventListener("change",function(e){
     renderHome();}
 });
 window.addEventListener("hashchange",route);
+/* ---------- dark / bright mode toggle (saved choice, dark first) ---------- */
+function applyTheme(theme){
+  document.documentElement.dataset.theme=theme;
+  try{localStorage.setItem("haramaya-lounges-theme",theme);}catch(e){}
+  var btn=document.getElementById("theme-toggle");
+  if(btn){btn.querySelector(".theme-icon").textContent=theme==="dark"?"☀":"☾";
+    btn.querySelector(".theme-label").textContent=theme==="dark"?"Bright":"Dark";
+    btn.setAttribute("aria-label",theme==="dark"?"Switch to bright mode":"Switch to dark mode");}
+  var meta=document.getElementById("theme-color");
+  if(meta)meta.setAttribute("content",theme==="dark"?"#141110":"#f6f1e7");
+}
+(function(){
+  var start=document.documentElement.dataset.theme==="bright"?"bright":"dark";
+  applyTheme(start);
+  var btn=document.getElementById("theme-toggle");
+  if(btn)btn.addEventListener("click",function(){
+    applyTheme(document.documentElement.dataset.theme==="dark"?"bright":"dark");});
+})();
 load();
 ensureDemoUsers().then(route);
 })();

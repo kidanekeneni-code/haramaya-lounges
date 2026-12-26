@@ -1,6 +1,6 @@
 // Haramaya Lounges service worker — network-first so updates arrive,
 // cache fallback so the installed app still opens offline.
-var CACHE = "haramaya-lounges-v3";
+var CACHE = "haramaya-lounges-v4";
 var SHELL = [
   "./", "./index.html", "./styles.css", "./app.js", "./data.js",
   "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png",
