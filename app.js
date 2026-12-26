@@ -451,7 +451,204 @@ function wireRatingForm(loungeId){
   });
 }
 
-function renderContract(){app.innerHTML='<div class="section-head"><h2>Contract</h2></div><p class="empty">Contract accounts come in Phase 3.</p>';}
+
+/* ---------- Phase 3: Contract account & balance (FR-19..FR-28) ---------- */
+function contractById(id){return DB.contracts.filter(function(c){return c.id===id;})[0]||null;}
+function myContracts(){var u=currentUser();if(!u)return[];return DB.contracts.filter(function(c){return c.userId===u.id;});}
+function contractStatus(c){if(c.status!=="active")return c.status;return new Date(c.expiryDate)<new Date()?"expired":"active";}
+function txnsFor(contractId){return DB.transactions.filter(function(t){return t.contractId===contractId;})
+  .sort(function(a,b){return new Date(b.createdAt)-new Date(a.createdAt);});}
+function discountedMealsToday(contractId){
+  return DB.transactions.filter(function(t){return t.contractId===contractId&&t.type==="meal"&&
+    t.discount>0&&String(t.createdAt).slice(0,10)===todayKey();}).length;
+}
+function recordTxn(contract,type,mealName,amount,discount,recordedById){
+  var txn={id:uid("txn"),contractId:contract.id,loungeId:contract.loungeId,userId:contract.userId,
+    type:type,mealName:mealName,amount:amount,discount:discount||0,
+    balanceAfter:contract.balance,recordedBy:recordedById,createdAt:new Date().toISOString()};
+  DB.transactions.push(txn);return txn;
+}
+function historyHtml(contract){
+  var rows=txnsFor(contract.id);
+  if(!rows.length)return '<p class="muted">No history yet.</p>';
+  return '<div class="table-wrap"><table><tr><th>Date</th><th>Meal / service</th><th>Amount</th><th>Discount</th><th>Balance after</th><th>Recorded by</th></tr>'+
+  rows.map(function(t){var by=userById(t.recordedBy);
+    return '<tr><td>'+fmtDateTime(t.createdAt)+'</td><td>'+esc(t.mealName)+' <span class="tag">'+esc(t.type)+'</span></td>'+
+    '<td>'+(t.type==="topup"?"+":"−")+money(t.amount)+'</td><td>'+(t.discount?money(t.discount):"—")+'</td>'+
+    '<td>'+money(t.balanceAfter)+'</td><td>'+esc(by?by.name:t.recordedBy)+'</td></tr>';}).join("")+'</table></div>';
+}
+function contractCardHtml(c){
+  var l=loungeById(c.loungeId),status=contractStatus(c);
+  var items=l?l.menu.filter(function(m){return m.available;}):[];
+  return '<section class="panel"><div class="section-head" style="margin:0 0 8px"><h3>'+esc(l?l.name:"Lounge")+' contract</h3>'+
+  '<span class="tag '+(status==="active"?"green":"")+'">'+esc(status)+'</span></div>'+
+  '<p class="muted small" style="margin:0">Balance left</p><div class="balance-big">'+money(c.balance)+'</div>'+
+  '<div class="info-row"><span>Duration</span><b>'+c.durationMonths+' month(s)</b></div>'+
+  '<div class="info-row"><span>Discount</span><b>'+c.discountPercent+'%</b></div>'+
+  '<div class="info-row"><span>Daily discounted-meal limit</span><b>'+c.dailyLimit+' per day · used today: '+discountedMealsToday(c.id)+'</b></div>'+
+  '<div class="info-row"><span>Started</span><b>'+fmtDate(c.startDate)+'</b></div>'+
+  '<div class="info-row"><span>Expiry date</span><b>'+fmtDate(c.expiryDate)+'</b></div>'+
+  '<div class="info-row"><span>Terms agreed</span><b>'+fmtDateTime(c.agreedAt)+'</b></div>'+
+  '<p class="muted small">This balance works <strong>only at '+esc(l?l.name:"this lounge")+'</strong>. Self only — only you can use it.</p>'+
+  (status==="active"?
+  '<div class="grid-equal"><form class="form panel" style="margin:0" data-pay-form="'+c.id+'"><h3>Pay with balance</h3>'+
+    '<label>Meal or service<select name="item"><option value="">Other amount (write below)</option>'+
+    items.map(function(m){return '<option value="'+esc(m.id)+'">'+esc(m.name)+' — '+money(m.price)+'</option>';}).join("")+'</select></label>'+
+    '<label>Or amount in ETB<input name="amount" type="number" min="1" step="0.01" placeholder="Example: 150" /></label>'+
+    '<label>Pay at lounge<select name="loungeId">'+visibleLounges().map(function(x){
+      return '<option value="'+x.id+'"'+(x.id===c.loungeId?" selected":"")+'>'+esc(x.name)+'</option>';}).join("")+'</select>'+
+      '<span class="hint">Balance is rejected at any other lounge.</span></label>'+
+    '<label class="check-line"><input type="checkbox" name="fullPrice" /> Pay full price (no discount)</label>'+
+    '<button class="btn green" type="submit">Pay from balance</button></form>'+
+  '<form class="form panel" style="margin:0" data-topup-request="'+c.id+'"><h3>Request top-up</h3>'+
+    '<p class="muted small">Pay money at the lounge first. The lounge owner or admin confirms and records the top-up. Online payment is not in version 1.</p>'+
+    '<label>Amount paid at lounge (ETB)<input name="amount" type="number" min="1" step="0.01" required /></label>'+
+    '<button class="btn" type="submit">Send top-up request</button>'+
+    pendingTopupsHtml(c.id)+'</form></div>'
+  :'<p class="error">This contract is '+esc(status)+'. Balance payment is closed.</p>')+
+  '<h3 style="margin-top:18px">Meal &amp; transaction history</h3>'+historyHtml(c)+'</section>';
+}
+function pendingTopupsHtml(contractId){
+  var rows=DB.topupRequests.filter(function(r){return r.contractId===contractId&&r.status==="pending";});
+  if(!rows.length)return"";
+  return '<p class="muted small">Waiting for owner/admin confirmation: '+rows.map(function(r){return money(r.amount);}).join(", ")+'</p>';
+}
+function ownerTopupHtml(){
+  var user=currentUser();if(!user||(user.role!=="owner"&&user.role!=="admin"))return"";
+  var contracts=DB.contracts.filter(function(c){
+    var l=loungeById(c.loungeId);
+    return user.role==="admin"||(l&&l.ownerId===user.id);});
+  var pending=DB.topupRequests.filter(function(r){
+    var c=contractById(r.contractId);if(!c)return false;var l=loungeById(c.loungeId);
+    return r.status==="pending"&&(user.role==="admin"||(l&&l.ownerId===user.id));});
+  return '<section class="panel"><h3>Owner / admin: confirm top-ups</h3>'+
+  '<p class="muted small">Record a top-up only after the customer pays at the lounge. Every change is written in audit history with who recorded it, when, and the amount.</p>'+
+  (pending.length?pending.map(function(r){var c=contractById(r.contractId),l=loungeById(c.loungeId),u=userById(c.userId);
+      return '<div class="menu-item"><span><strong>'+money(r.amount)+'</strong> · '+esc(u?u.name:"Customer")+' · '+esc(l?l.name:"")+
+      '<br /><span class="muted small">Requested '+fmtDateTime(r.createdAt)+'</span></span>'+
+      '<span><button class="btn green small-btn" data-topup-confirm="'+r.id+'">Confirm payment</button> '+
+      '<button class="btn ghost small-btn" data-topup-reject="'+r.id+'">Reject</button></span></div>';}).join("")
+    :'<p class="muted">No pending top-up request.</p>')+
+  (contracts.length?'<form class="form" id="direct-topup" style="margin-top:14px"><label>Contract account<select name="contractId">'+
+    contracts.map(function(c){var l=loungeById(c.loungeId),u=userById(c.userId);
+      return '<option value="'+c.id+'">'+esc(u?u.name:"Customer")+' · '+esc(l?l.name:"")+' · balance '+money(c.balance)+'</option>';}).join("")+
+    '</select></label><label>Top-up amount (ETB)<input name="amount" type="number" min="1" step="0.01" required /></label>'+
+    '<button class="btn" type="submit">Record top-up</button></form>'
+    :'<p class="muted">No contract account for your lounge yet.</p>')+'</section>';
+}
+function renderContract(loungeId,offerId){
+  var user=currentUser();
+  if(loungeId&&offerId){
+    var l=loungeById(loungeId),offer=DB.contractOffers.filter(function(c){return c.id===offerId&&c.loungeId===loungeId;})[0];
+    if(!l||!offer){app.innerHTML='<p class="empty">Contract offer not found.</p>';return;}
+    if(!user){flash("Log in first to open a contract account.","error");location.hash="#/login";return;}
+    var existing=myContracts().filter(function(c){return c.loungeId===loungeId&&contractStatus(c)==="active";})[0];
+    if(existing){app.innerHTML=flashHtml()+'<div class="section-head"><h2>My contract</h2></div>'+
+      '<p class="demo-note">You already have an active contract with '+esc(l.name)+'.</p>'+contractCardHtml(existing)+ownerTopupHtml();
+      wireContractForms();return;}
+    app.innerHTML=flashHtml()+'<a class="back-link" href="#/lounge/'+l.id+'">← '+esc(l.name)+'</a>'+
+    '<div class="section-head"><h2>Open contract account</h2><span class="tag">Sample terms</span></div>'+
+    '<section class="panel"><h3>'+esc(l.name)+' — '+offer.durationMonths+' month(s), '+offer.discountPercent+'% discount</h3>'+
+    '<p><strong>Terms — please read:</strong></p><p>'+esc(offer.terms)+'</p>'+
+    '<p><strong>Rules:</strong> '+esc(offer.rules)+'</p>'+
+    '<p class="muted">Daily discounted-meal limit: '+offer.dailyLimit+'. Balance works only at '+esc(l.name)+'.</p>'+
+    '<form class="form" id="open-contract">'+
+    '<label class="check-line"><input type="checkbox" name="agree" required /> I read the terms and rules and I agree.</label>'+
+    '<button class="btn green" type="submit">Agree and open contract account</button></form></section>';
+    document.getElementById("open-contract").addEventListener("submit",function(e){
+      e.preventDefault();
+      if(!new FormData(e.target).get("agree")){flash("Please read and agree to the terms first.","error");renderContract(loungeId,offerId);return;}
+      var now=new Date();
+      var contract={id:uid("contract"),userId:user.id,loungeId:l.id,contractOfferId:offer.id,
+        durationMonths:offer.durationMonths,discountPercent:offer.discountPercent,dailyLimit:offer.dailyLimit,
+        balance:0,startDate:now.toISOString(),expiryDate:addMonths(now,offer.durationMonths),
+        agreedAt:now.toISOString(),status:"active"};
+      DB.contracts.push(contract);save();
+      flash("Contract account opened at "+l.name+". Pay at the lounge, then owner/admin records your top-up.");
+      location.hash="#/contract";
+    });
+    return;
+  }
+  var mine=myContracts();
+  var allOffers=DB.contractOffers.filter(function(c){var l=loungeById(c.loungeId);return l&&l.status==="approved";});
+  app.innerHTML=flashHtml()+'<div class="section-head"><h2>Contract</h2></div>'+
+  '<p class="muted">Open a contract account with one lounge, agree to its written terms, fill a prepaid balance at that lounge, and spend it only there with your discount. Sample terms are labelled sample.</p>'+
+  (!user?'<section class="panel"><p>Log in to open a contract and see your balance and history.</p><p><a class="btn" href="#/login">Log in</a></p></section>':"")+
+  (user&&mine.length?mine.map(contractCardHtml).join(""):"")+
+  (user&&!mine.length?'<section class="panel"><p>You have no contract account yet. Choose a contract offer below.</p></section>':"")+
+  ownerTopupHtml()+
+  '<div class="section-head"><h2>Contract offers</h2></div><div class="grid-equal">'+
+  allOffers.map(function(o){var l=loungeById(o.loungeId);
+    return '<div class="panel" style="margin:0"><h3>'+esc(l?l.name:"Lounge")+'</h3>'+
+    '<p><strong>'+o.durationMonths+' month(s) · '+o.discountPercent+'% discount</strong></p>'+
+    '<p class="muted small">'+esc(o.rules)+'</p>'+
+    '<p><a class="btn green" href="#/contract/'+o.loungeId+'/'+o.id+'">Read terms &amp; open</a></p></div>';}).join("")+
+  '</div>';
+  wireContractForms();
+}
+function wireContractForms(){
+  document.querySelectorAll("[data-pay-form]").forEach(function(form){
+    form.addEventListener("submit",function(e){
+      e.preventDefault();
+      var contract=contractById(form.getAttribute("data-pay-form")),user=currentUser();
+      var f=new FormData(form),l=loungeById(contract.loungeId);
+      if(!contract||!user||contract.userId!==user.id){flash("Contract not found for your account.","error");renderContract();return;}
+      if(contractStatus(contract)!=="active"){flash("This contract is "+contractStatus(contract)+". Payment is closed.","error");renderContract();return;}
+      if(String(f.get("loungeId"))!==contract.loungeId){
+        flash("Rejected: this balance works only at "+(l?l.name:"the contract lounge")+". Remaining balance: "+money(contract.balance),"error");
+        renderContract();return;}
+      var itemId=String(f.get("item")||""),item=l?l.menu.filter(function(m){return m.id===itemId;})[0]:null;
+      var amount=item?item.price:Number(f.get("amount"));
+      var mealName=item?item.name:"Meal / service";
+      if(item&&!item.available){flash(item.name+" is sold out.","error");renderContract();return;}
+      if(!amount||amount<=0){flash("Choose a meal or write an amount.","error");renderContract();return;}
+      var fullPrice=!!f.get("fullPrice"),discount=0;
+      if(!fullPrice){
+        if(discountedMealsToday(contract.id)>=contract.dailyLimit){
+          flash("Daily discounted-meal limit reached ("+contract.dailyLimit+" per day). Tick “Pay full price” or come tomorrow.","error");
+          renderContract();return;}
+        discount=Math.round(amount*contract.discountPercent)/100;
+      }
+      var payable=Math.round((amount-discount)*100)/100;
+      if(payable>contract.balance){
+        flash("Rejected: balance is not enough. Remaining balance: "+money(contract.balance)+". You need "+money(payable)+".","error");
+        renderContract();return;}
+      contract.balance=Math.round((contract.balance-payable)*100)/100;
+      recordTxn(contract,"meal",mealName,payable,discount,user.id);
+      save();flash("Paid "+money(payable)+" for "+mealName+(discount?" (discount "+money(discount)+")":"")+". Balance left: "+money(contract.balance)+".");
+      renderContract();
+    });
+  });
+  document.querySelectorAll("[data-topup-request]").forEach(function(form){
+    form.addEventListener("submit",function(e){
+      e.preventDefault();var contract=contractById(form.getAttribute("data-topup-request")),user=currentUser();
+      var amount=Number(new FormData(form).get("amount"));
+      if(!contract||!user||!amount||amount<=0){flash("Write a correct top-up amount.","error");renderContract();return;}
+      DB.topupRequests.push({id:uid("topup"),contractId:contract.id,amount:amount,status:"pending",
+        requestedBy:user.id,createdAt:new Date().toISOString()});
+      save();flash("Top-up request sent. Owner/admin confirms after payment at the lounge.");renderContract();
+    });
+  });
+  var direct=document.getElementById("direct-topup");
+  if(direct)direct.addEventListener("submit",function(e){
+    e.preventDefault();var f=new FormData(direct),user=currentUser();
+    var contract=contractById(String(f.get("contractId"))),amount=Number(f.get("amount"));
+    if(!contract||!user||!amount||amount<=0){flash("Write a correct top-up amount.","error");renderContract();return;}
+    var l=loungeById(contract.loungeId);
+    if(user.role!=="admin"&&(!l||l.ownerId!==user.id)){flash("Rejected: you can record top-ups only for your own lounge.","error");renderContract();return;}
+    contract.balance=Math.round((contract.balance+amount)*100)/100;
+    recordTxn(contract,"topup","Balance top-up (paid at lounge)",amount,0,user.id);
+    save();flash("Top-up recorded: "+money(amount)+". New balance: "+money(contract.balance)+".");renderContract();
+  });
+}
+function accountExtraHtml(user){
+  var mine=myContracts();
+  if(!mine.length)return '<section class="panel"><h3>My contract</h3><p class="muted">No contract account yet.</p><p><a class="btn green" href="#/contract">See contract offers</a></p></section>';
+  return '<section class="panel"><h3>My contract balance</h3>'+mine.map(function(c){var l=loungeById(c.loungeId);
+    return '<div class="info-row"><span>'+esc(l?l.name:"Lounge")+' · '+c.durationMonths+' month(s) · '+c.discountPercent+'% off · expires '+fmtDate(c.expiryDate)+'</span><b>'+money(c.balance)+'</b></div>';}).join("")+
+    '<p><a class="btn green" href="#/contract">Open contract, pay &amp; history</a></p></section>';
+}
+
 function renderMap(){app.innerHTML='<div class="section-head"><h2>Campus map</h2></div><p class="empty">Map comes in Phase 4.</p>';}
 
 /* ---------- router + events ---------- */
@@ -480,6 +677,18 @@ document.addEventListener("click",function(e){
     if(i>=0)DB.favorites.splice(i,1);else DB.favorites.push(id);save();route();return;}
   var chip=e.target.closest("[data-filter]");
   if(chip){ui.filter=chip.getAttribute("data-filter");renderHome();return;}
+  var tc=e.target.closest("[data-topup-confirm]");
+  if(tc){var user2=currentUser();var req=DB.topupRequests.filter(function(r){return r.id===tc.getAttribute("data-topup-confirm");})[0];
+    if(req&&user2&&req.status==="pending"){var c2=contractById(req.contractId);var l2=c2?loungeById(c2.loungeId):null;
+      if(user2.role!=="admin"&&(!l2||l2.ownerId!==user2.id)){flash("Rejected: only the lounge owner or admin can confirm this top-up.","error");}
+      else{c2.balance=Math.round((c2.balance+req.amount)*100)/100;req.status="confirmed";req.confirmedBy=user2.id;
+        recordTxn(c2,"topup","Balance top-up (paid at lounge)",req.amount,0,user2.id);save();
+        flash("Top-up confirmed: "+money(req.amount)+". New balance: "+money(c2.balance)+".");}}
+    renderContract();return;}
+  var tr=e.target.closest("[data-topup-reject]");
+  if(tr){var req2=DB.topupRequests.filter(function(r){return r.id===tr.getAttribute("data-topup-reject");})[0];
+    if(req2&&req2.status==="pending"){req2.status="rejected";save();flash("Top-up request rejected.");}
+    renderContract();return;}
   var of=e.target.closest("[data-offerfilter]");
   if(of){ui.offerFilter=of.getAttribute("data-offerfilter");renderOffers();return;}
   var rd=e.target.closest("[data-rating-delete]");
