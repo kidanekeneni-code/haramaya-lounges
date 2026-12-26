@@ -268,6 +268,7 @@ function renderDetail(id){
     '<div class="info-row"><span>Prices</span><b>'+priceText(l)+'</b></div>'+
     '<p><a class="btn" href="#/map/'+l.id+'" style="width:100%">Show route on map</a></p>'+
   '</aside></div>';
+  wireRatingForm(l.id);
 }
 
 /* ---------- Phase 1: accounts (FR-01..FR-04) ---------- */
@@ -388,7 +389,68 @@ function renderAccount(){
 function installApp(){toast("Open the browser menu and tap Install app / Add to Home screen.");}
 
 /* ---------- stubs replaced in later phases ---------- */
-function renderOffers(){app.innerHTML='<div class="section-head"><h2>Offers</h2></div><p class="empty">Offers come in Phase 2.</p>';}
+
+/* ---------- Phase 2: Offers section (FR-15..FR-18) ---------- */
+function renderOffers(){
+  var types=[["all","All offers"],["new-meal","New meal"],["special-offer","Special offer"],
+    ["student-discount","Student discount"],["contract-offer","Contract offer"]];
+  var list=currentOffers().filter(function(o){return ui.offerFilter==="all"||o.type===ui.offerFilter;});
+  app.innerHTML=flashHtml()+'<div class="section-head"><h2>Offers</h2><span class="muted">'+list.length+' current offer(s)</span></div>'+
+  '<p class="muted">Lounges compete here with new meals, special offers, student discounts and contract offers. Expired offers are hidden automatically. Sample offers are labelled sample.</p>'+
+  '<div class="chips">'+types.map(function(t){return '<button class="chip'+(ui.offerFilter===t[0]?" is-active":"")+'" data-offerfilter="'+t[0]+'">'+t[1]+'</button>';}).join("")+'</div>'+
+  (list.length?'<div class="grid-equal" style="margin-top:16px">'+list.map(function(o){
+      var l=loungeById(o.loungeId);
+      return '<div class="panel offer-card" style="margin:0"><span class="tag">'+esc(offerTypeLabel(o.type))+'</span>'+
+      '<h3 style="margin-top:8px"><a href="#/lounge/'+o.loungeId+'">'+esc(l?l.name:"Lounge")+'</a></h3>'+
+      '<p>'+esc(o.text)+'</p><p class="muted small">'+fmtDate(o.startDate)+' – '+fmtDate(o.endDate)+' · Sample offer</p>'+
+      '<p><a class="btn ghost small-btn" href="#/lounge/'+o.loungeId+'">See lounge &amp; menu</a></p></div>';}).join("")+'</div>'
+    :'<p class="empty">No current offer of this type.</p>');
+}
+
+/* ---------- Phase 2: Ratings & reviews (FR-29..FR-32) ---------- */
+function detailRatingsHtml(l){
+  var user=currentUser(), list=ratingsFor(l.id).slice().sort(function(a,b){return new Date(b.createdAt)-new Date(a.createdAt);});
+  var mine=user?list.filter(function(r){return r.userId===user.id;})[0]:null;
+  var html='<p><span class="stars">'+starsText(ratingAvg(l.id))+'</span> <strong>'+ratingText(l.id)+'</strong></p>';
+  html+=list.length?list.map(function(r){
+    return '<div class="menu-item"><span><span class="stars">'+starsText(r.stars)+'</span> <strong>'+esc(r.userName)+'</strong>'+
+      '<br />'+esc(r.comment||"")+'<br /><span class="muted small">'+fmtDate(r.createdAt)+'</span></span>'+
+      (user&&r.userId===user.id?'<span><button class="btn ghost small-btn" data-rating-edit="'+r.id+'">Edit</button> '+
+        '<button class="btn ghost small-btn" data-rating-delete="'+r.id+'">Delete</button></span>':"")+'</div>';}).join("")
+    :'<p class="muted">No reviews yet. Be the first.</p>';
+  if(!user){
+    html+='<p><a class="btn" href="#/login">Log in to rate this lounge</a></p>';
+  }else{
+    html+='<form class="form" id="rating-form" style="margin-top:14px"><label>'+(mine?"Edit your rating":"Rate this lounge")+
+      '<span class="star-input" id="star-input">'+[1,2,3,4,5].map(function(n){
+        return '<button type="button" data-star="'+n+'" class="'+(mine&&mine.stars>=n?"on":"")+'" aria-label="'+n+' stars">★</button>';}).join("")+'</span></label>'+
+      '<input type="hidden" name="stars" value="'+(mine?mine.stars:5)+'" />'+
+      '<label>Short review<textarea name="comment" rows="2" maxlength="240" placeholder="How was the food and service?">'+esc(mine?mine.comment:"")+'</textarea></label>'+
+      '<button class="btn green" type="submit">'+(mine?"Save my rating":"Send rating")+'</button></form>';
+  }
+  return html;
+}
+function wireRatingForm(loungeId){
+  var form=document.getElementById("rating-form");if(!form)return;
+  var starsInput=form.querySelector("[name=stars]");
+  form.querySelectorAll("[data-star]").forEach(function(btn){
+    btn.addEventListener("click",function(){
+      starsInput.value=btn.getAttribute("data-star");
+      form.querySelectorAll("[data-star]").forEach(function(b){
+        b.classList.toggle("on",Number(b.getAttribute("data-star"))<=Number(starsInput.value));});
+    });
+  });
+  form.addEventListener("submit",function(e){
+    e.preventDefault();var user=currentUser();if(!user){requireLogin();return;}
+    var f=new FormData(form),stars=Math.min(5,Math.max(1,Number(f.get("stars"))||5));
+    var mine=DB.ratings.filter(function(r){return r.loungeId===loungeId&&r.userId===user.id;})[0];
+    if(mine){mine.stars=stars;mine.comment=String(f.get("comment")).trim();mine.createdAt=new Date().toISOString();}
+    else DB.ratings.push({id:uid("rating"),loungeId:loungeId,userId:user.id,userName:user.name,
+      stars:stars,comment:String(f.get("comment")).trim(),createdAt:new Date().toISOString()});
+    save();flash("Thank you. Your rating is saved.");renderDetail(loungeId);
+  });
+}
+
 function renderContract(){app.innerHTML='<div class="section-head"><h2>Contract</h2></div><p class="empty">Contract accounts come in Phase 3.</p>';}
 function renderMap(){app.innerHTML='<div class="section-head"><h2>Campus map</h2></div><p class="empty">Map comes in Phase 4.</p>';}
 
@@ -418,6 +480,16 @@ document.addEventListener("click",function(e){
     if(i>=0)DB.favorites.splice(i,1);else DB.favorites.push(id);save();route();return;}
   var chip=e.target.closest("[data-filter]");
   if(chip){ui.filter=chip.getAttribute("data-filter");renderHome();return;}
+  var of=e.target.closest("[data-offerfilter]");
+  if(of){ui.offerFilter=of.getAttribute("data-offerfilter");renderOffers();return;}
+  var rd=e.target.closest("[data-rating-delete]");
+  if(rd){var user=currentUser();var r=DB.ratings.filter(function(x){return x.id===rd.getAttribute("data-rating-delete");})[0];
+    if(r&&user&&r.userId===user.id&&confirm("Delete your rating?")){
+      DB.ratings=DB.ratings.filter(function(x){return x.id!==r.id;});save();
+      flash("Your rating is deleted.");renderDetail(r.loungeId);}return;}
+  var re=e.target.closest("[data-rating-edit]");
+  if(re){var form=document.getElementById("rating-form");if(form){form.scrollIntoView({behavior:"smooth"});
+    var c=form.querySelector("[name=comment]");if(c)c.focus();}return;}
   var tab=e.target.closest("[data-menutab]");
   if(tab){ui.menuTab=tab.getAttribute("data-menutab");
     var parts=(location.hash||"").replace(/^#\//,"").split("/");renderDetail(parts[1]);return;}
