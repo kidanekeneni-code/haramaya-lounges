@@ -1,0 +1,15 @@
+{
+  "name": "Haramaya Lounges",
+  "short_name": "Haramaya Lounges",
+  "description": "Choose a lounge inside Haramaya University, see menus, prices, offers and contract balance, and follow the campus map. Sample data is labelled sample.",
+  "lang": "en",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f1e7",
+  "theme_color": "#2b2118",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

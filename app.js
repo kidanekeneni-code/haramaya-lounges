@@ -13,7 +13,7 @@ function uid(p){return p+"-"+Date.now().toString(36)+"-"+Math.random().toString(
 function money(n){return Number(n||0).toLocaleString("en-US",{maximumFractionDigits:2})+" ETB";}
 function fmtDate(iso){if(!iso)return"—";var d=new Date(iso);return isNaN(d)?String(iso):d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});}
 function fmtDateTime(iso){if(!iso)return"—";var d=new Date(iso);return isNaN(d)?String(iso):d.toLocaleString("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit"});}
-function addDays(base,days){var d=new Date(base);d.setDate(d.getDate()+days);return d.toISOString();}
+function addDays(base,days){return new Date(new Date(base).getTime()+days*24*60*60*1000).toISOString();}
 function addMonths(base,months){var d=new Date(base);d.setMonth(d.getMonth()+months);return d.toISOString();}
 function todayKey(){return new Date().toISOString().slice(0,10);}
 function toast(msg){var t=document.getElementById("toast");t.textContent=msg;t.hidden=false;clearTimeout(t._h);t._h=setTimeout(function(){t.hidden=true;},3400);}
@@ -385,8 +385,8 @@ function renderAccount(){
     ensureDemoUsers().then(function(){flash("Demo data reset.");renderAccount();});
   });
   var ib=document.getElementById("install-btn");if(ib)ib.addEventListener("click",installApp);
+  wireAccountForms();
 }
-function installApp(){toast("Open the browser menu and tap Install app / Add to Home screen.");}
 
 /* ---------- stubs replaced in later phases ---------- */
 
@@ -649,7 +649,329 @@ function accountExtraHtml(user){
     '<p><a class="btn green" href="#/contract">Open contract, pay &amp; history</a></p></section>';
 }
 
-function renderMap(){app.innerHTML='<div class="section-head"><h2>Campus map</h2></div><p class="empty">Map comes in Phase 4.</p>';}
+
+/* ---------- Phase 4: Map & directions (FR-33..FR-35) ---------- */
+function renderMap(routeId){
+  ui.routeLoungeId=routeId||ui.routeLoungeId;
+  app.innerHTML=flashHtml()+'<div class="section-head"><h2>Campus map</h2>'+
+  '<button class="btn ghost small-btn" id="locate-btn">Use my location</button></div>'+
+  '<p class="muted">Tap a pin to see the lounge. Tap “Show route” and follow the line from the Main Gate — or from your location when you allow it. Pins are sample locations.</p>'+
+  '<div id="map"></div><div id="route-box"></div>'+
+  '<div class="map-list">'+visibleLounges().filter(function(l){return l.status==="approved";}).map(function(l){
+    return '<button class="map-item" data-route="'+l.id+'"><b>'+esc(l.name)+'</b><span>'+esc(l.area)+' · '+seatState(l).label+' · '+l.walkMinutes+' min walk</span></button>';}).join("")+'</div>';
+  document.getElementById("locate-btn").addEventListener("click",function(){
+    locate(function(){initMap();if(ui.routeLoungeId)showRoute(ui.routeLoungeId);});});
+  initMap();
+  if(routeId)showRoute(routeId);
+}
+function initMap(){
+  if(!window.L){var el=document.getElementById("map");if(el)el.innerHTML='<p class="empty">Map library did not load. Written directions are below.</p>';return;}
+  if(mapObj){setTimeout(function(){mapObj.invalidateSize();},60);return;}
+  mapObj=L.map("map").setView(window.CAMPUS_CENTER,17);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:"© OpenStreetMap contributors"}).addTo(mapObj);
+  L.marker([window.MAIN_GATE.lat,window.MAIN_GATE.lng]).addTo(mapObj).bindPopup("<b>Main Gate</b><br>Sample start point");
+  markers={};
+  visibleLounges().filter(function(l){return l.status==="approved";}).forEach(function(l){
+    var icon=L.divIcon({className:"",html:'<div class="pin'+(isOpen(l)?"":" closed")+'">'+esc(l.name)+'</div>',iconSize:null,iconAnchor:[30,14]});
+    markers[l.id]=L.marker([l.lat,l.lng],{icon:icon}).addTo(mapObj)
+      .bindPopup("<b>"+esc(l.name)+"</b><br>"+esc(l.area)+"<br>"+seatState(l).label+
+        '<br><button class="popup-btn" data-open-lounge="'+l.id+'">Menu &amp; details</button>'+
+        '<button class="popup-btn" data-route="'+l.id+'">Show route</button>');
+  });
+  if(ui.userLocation){
+    userMarker=L.marker(ui.userLocation).addTo(mapObj).bindPopup("<b>You are here</b>");
+  }
+  setTimeout(function(){mapObj.invalidateSize();},60);
+}
+function showRoute(id){
+  var l=loungeById(id);if(!l)return;ui.routeLoungeId=id;
+  if(location.hash!=="#/map/"+id&&location.hash.indexOf("#/map")!==0){location.hash="#/map/"+id;return;}
+  initMap();
+  var start=ui.userLocation||[window.MAIN_GATE.lat,window.MAIN_GATE.lng];
+  var startName=ui.userLocation?"your current location":"the Main Gate";
+  if(mapObj&&window.L){
+    if(routeLine)mapObj.removeLayer(routeLine);
+    routeLine=L.polyline([start,[l.lat,l.lng]],{color:"#b4532a",weight:5,dashArray:"8 8"}).addTo(mapObj);
+    mapObj.fitBounds(routeLine.getBounds(),{padding:[50,50]});
+    if(ui.userLocation&&!userMarker)userMarker=L.marker(ui.userLocation).addTo(mapObj).bindPopup("<b>You are here</b>");
+    if(markers[id])markers[id].openPopup();
+  }
+  var dist=ui.userLocation?distanceKm(ui.userLocation,[l.lat,l.lng]):null;
+  var box=document.getElementById("route-box");
+  if(box)box.innerHTML='<section class="panel"><h3>Route to '+esc(l.name)+'</h3>'+
+    '<p class="muted">Follow the dashed line from '+startName+'. About '+l.walkMinutes+' min walk from the Main Gate.'+
+    (dist!==null?' Distance from you: about '+dist.toFixed(2)+' km.':"")+
+    ' Sample route — real paths will be added with real data.</p>'+
+    '<p><strong>Written directions</strong> ('+esc(l.area)+' · '+esc(l.locationDetail)+'):</p><ol>'+
+    l.directions.map(function(d){return '<li>'+esc(d)+'</li>';}).join("")+'</ol>'+
+    '<p><a class="btn" href="#/lounge/'+l.id+'">See menu &amp; prices</a></p></section>';
+}
+
+/* ---------- Phase 4: Owner tools (FR-36..FR-38) ---------- */
+function ownLounges(user){return DB.lounges.filter(function(l){return l.ownerId===user.id&&l.status!=="removed";});}
+function canEditLounge(user,lounge){return user&&(user.role==="admin"||lounge.ownerId===user.id);}
+function ownerPanelHtml(user){
+  if(user.role!=="owner")return"";
+  var lounges=ownLounges(user);
+  if(!lounges.length)return '<section class="panel"><h3>Lounge owner tools</h3><p class="muted">No lounge is linked to your owner account yet. Ask admin.</p></section>';
+  return '<section class="panel"><h3>Lounge owner tools</h3>'+
+  '<p class="muted small">You can update only your own lounge. Changes to another lounge are rejected.</p>'+
+  lounges.map(function(l){return ownerLoungeHtml(user,l);}).join("")+'</section>';
+}
+function ownerLoungeHtml(user,l){
+  var contracts=DB.contracts.filter(function(c){return c.loungeId===l.id;});
+  var txns=DB.transactions.filter(function(t){return t.loungeId===l.id;})
+    .sort(function(a,b){return new Date(b.createdAt)-new Date(a.createdAt);});
+  return '<div class="panel" style="background:#fff"><h3>'+esc(l.name)+' <span class="tag">'+esc(l.status)+'</span></h3>'+
+  '<form class="form" data-owner-lounge="'+l.id+'">'+
+    '<label>Lounge name<input name="name" value="'+esc(l.name)+'" required /></label>'+
+    '<label>Tagline<input name="tagline" value="'+esc(l.tagline)+'" /></label>'+
+    '<label>Description<textarea name="description" rows="2">'+esc(l.description)+'</textarea></label>'+
+    '<label>Area<input name="area" value="'+esc(l.area)+'" required /></label>'+
+    '<label>Location detail<input name="locationDetail" value="'+esc(l.locationDetail)+'" /></label>'+
+    '<label>Contact<input name="contact" value="'+esc(l.contact||"")+'" /></label>'+
+    '<div class="grid-equal"><label>Opening hour (0-23)<input name="openHour" type="number" min="0" max="23" value="'+l.openHour+'" /></label>'+
+    '<label>Closing hour (1-24)<input name="closeHour" type="number" min="1" max="24" value="'+l.closeHour+'" /></label>'+
+    '<label>Seats free<input name="seatsFree" type="number" min="0" value="'+l.seatsFree+'" /></label>'+
+    '<label>Seats total<input name="seatsTotal" type="number" min="0" value="'+l.seatsTotal+'" /></label>'+
+    '<label>Price level<select name="priceLevel">'+[1,2,3].map(function(n){
+      return '<option value="'+n+'"'+(l.priceLevel===n?" selected":"")+'>'+priceText({priceLevel:n})+'</option>';}).join("")+'</select></label></div>'+
+    '<button class="btn" type="submit">Save lounge information</button></form>'+
+  '<h3 style="margin-top:20px">Menu, prices &amp; availability</h3>'+
+  l.menu.map(function(m){
+    return '<form class="menu-item" data-owner-menu="'+l.id+':'+m.id+'" style="align-items:end"><span style="flex:1">'+
+      '<strong>'+esc(m.name)+'</strong> <span class="muted small">'+esc(m.category)+'</span><br />'+
+      '<input name="description" value="'+esc(m.description||"")+'" style="width:100%;margin-top:6px" aria-label="Description" /></span>'+
+      '<span><label class="small">Price ETB<br /><input name="price" type="number" min="0" step="0.01" value="'+m.price+'" style="width:110px" /></label></span>'+
+      '<span><label class="small">Available<br /><select name="available"><option value="yes"'+(m.available?" selected":"")+'>Available</option>'+
+      '<option value="no"'+(!m.available?" selected":"")+'>Sold out</option></select></label></span>'+
+      '<button class="btn ghost small-btn" type="submit">Save</button></form>';}).join("")+
+  '<form class="form" data-owner-menu-add="'+l.id+'" style="margin-top:12px"><h3>Add menu item</h3>'+
+    '<label>Meal name<input name="name" required /></label>'+
+    '<label>Category<select name="category"><option>Food</option><option>Drinks</option><option>Snack</option><option>Other</option></select></label>'+
+    '<label>Description<input name="description" /></label>'+
+    '<label>Price (ETB)<input name="price" type="number" min="0" step="0.01" required /></label>'+
+    '<button class="btn green" type="submit">Add menu item</button></form>'+
+  '<h3 style="margin-top:20px">Offers</h3>'+
+  DB.offers.filter(function(o){return o.loungeId===l.id;}).map(function(o){
+    var expired=new Date(o.endDate)<new Date();
+    return '<form class="panel" style="margin:10px 0" data-owner-offer="'+o.id+'">'+
+      '<span class="tag">'+esc(offerTypeLabel(o.type))+'</span>'+(expired?' <span class="sold-tag">Ended</span>':"")+
+      '<label style="display:grid;gap:6px;margin-top:10px">Offer text<textarea name="text" rows="2">'+esc(o.text)+'</textarea></label>'+
+      '<div class="grid-equal"><label>Start date<input name="startDate" type="date" value="'+String(o.startDate).slice(0,10)+'" /></label>'+
+      '<label>End date<input name="endDate" type="date" value="'+String(o.endDate).slice(0,10)+'" /></label></div>'+
+      '<p><button class="btn ghost small-btn" type="submit">Save offer</button> '+
+      '<button class="btn ghost small-btn" type="button" data-offer-end="'+o.id+'">End offer now</button></p></form>';}).join("")+
+  '<form class="form" data-owner-offer-add="'+l.id+'"><h3>Post new offer</h3>'+
+    '<label>Type<select name="type"><option value="new-meal">New meal</option><option value="special-offer">Special offer</option>'+
+    '<option value="student-discount">Student discount</option><option value="contract-offer">Contract offer</option></select></label>'+
+    '<label>Offer text<textarea name="text" rows="2" required></textarea></label>'+
+    '<label>Start date<input name="startDate" type="date" required /></label>'+
+    '<label>End date<input name="endDate" type="date" required /></label>'+
+    '<button class="btn green" type="submit">Post offer</button></form>'+
+  '<h3 style="margin-top:20px">Contract offers</h3>'+
+  contractOffersFor(l.id).map(function(c){
+    return '<form class="panel" style="margin:10px 0" data-owner-contract-offer="'+c.id+'">'+
+      '<div class="grid-equal"><label>Duration (months)<input name="durationMonths" type="number" min="1" value="'+c.durationMonths+'" /></label>'+
+      '<label>Discount %<input name="discountPercent" type="number" min="0" max="90" value="'+c.discountPercent+'" /></label>'+
+      '<label>Daily limit<input name="dailyLimit" type="number" min="1" value="'+c.dailyLimit+'" /></label></div>'+
+      '<label style="display:grid;gap:6px">Terms<textarea name="terms" rows="3">'+esc(c.terms)+'</textarea></label>'+
+      '<label style="display:grid;gap:6px">Rules<textarea name="rules" rows="2">'+esc(c.rules)+'</textarea></label>'+
+      '<p><button class="btn ghost small-btn" type="submit">Save contract offer</button> '+
+      '<button class="btn ghost small-btn" type="button" data-contract-offer-end="'+c.id+'">End contract offer</button></p></form>';}).join("")+
+  '<form class="form" data-owner-contract-add="'+l.id+'"><h3>Add contract offer</h3>'+
+    '<label>Duration (months)<input name="durationMonths" type="number" min="1" value="1" required /></label>'+
+    '<label>Discount %<input name="discountPercent" type="number" min="0" max="90" value="10" required /></label>'+
+    '<label>Daily discounted-meal limit<input name="dailyLimit" type="number" min="1" value="2" required /></label>'+
+    '<label>Terms<textarea name="terms" rows="3" required></textarea></label>'+
+    '<label>Rules<textarea name="rules" rows="2" required></textarea></label>'+
+    '<button class="btn green" type="submit">Add contract offer</button></form>'+
+  '<h3 style="margin-top:20px">Contract accounts &amp; transactions</h3>'+
+  (contracts.length?'<div class="table-wrap"><table><tr><th>Customer</th><th>Balance</th><th>Discount</th><th>Expiry</th><th>Status</th></tr>'+
+    contracts.map(function(c){var u=userById(c.userId);
+      return '<tr><td>'+esc(u?u.name:"Customer")+'</td><td>'+money(c.balance)+'</td><td>'+c.discountPercent+'%</td><td>'+fmtDate(c.expiryDate)+'</td><td>'+esc(contractStatus(c))+'</td></tr>';}).join("")+'</table></div>'
+    :'<p class="muted">No contract account yet.</p>')+
+  (contracts.length?'<form class="form" data-owner-deduct="'+l.id+'" style="margin-top:12px"><h3>Record meal deduction</h3>'+
+    '<label>Contract account<select name="contractId">'+contracts.map(function(c){var u=userById(c.userId);
+      return '<option value="'+c.id+'">'+esc(u?u.name:"Customer")+' · balance '+money(c.balance)+'</option>';}).join("")+'</select></label>'+
+    '<label>Meal / service<input name="mealName" required /></label>'+
+    '<label>Amount before discount (ETB)<input name="amount" type="number" min="1" step="0.01" required /></label>'+
+    '<button class="btn" type="submit">Record deduction with discount</button></form>':"")+
+  (txns.length?'<div class="table-wrap" style="margin-top:12px"><table><tr><th>Date</th><th>Customer</th><th>Meal / service</th><th>Amount</th><th>Balance after</th><th>Recorded by</th></tr>'+
+    txns.slice(0,30).map(function(t){var u=userById(t.userId),by=userById(t.recordedBy);
+      return '<tr><td>'+fmtDateTime(t.createdAt)+'</td><td>'+esc(u?u.name:"")+'</td><td>'+esc(t.mealName)+'</td><td>'+money(t.amount)+'</td><td>'+money(t.balanceAfter)+'</td><td>'+esc(by?by.name:"")+'</td></tr>';}).join("")+'</table></div>':"")+
+  '</div>';
+}
+
+/* ---------- Phase 4: Admin tools & reports (FR-39..FR-40) ---------- */
+function adminPanelHtml(user){
+  if(user.role!=="admin")return"";
+  var totalBalance=DB.contracts.reduce(function(a,c){return a+c.balance;},0);
+  var totalTopups=DB.transactions.filter(function(t){return t.type==="topup";}).reduce(function(a,t){return a+t.amount;},0);
+  var totalMeals=DB.transactions.filter(function(t){return t.type==="meal";}).reduce(function(a,t){return a+t.amount;},0);
+  return '<section class="panel"><h3>Admin reports</h3><div class="grid-equal">'+
+  [["Lounges",DB.lounges.filter(function(l){return l.status!=="removed";}).length],
+   ["Users",DB.users.filter(function(u){return u.status!=="removed";}).length],
+   ["Contract accounts",DB.contracts.length],
+   ["Ratings",DB.ratings.length],
+   ["Current offers",currentOffers().length],
+   ["Total contract balance",money(totalBalance)],
+   ["Total top-ups recorded",money(totalTopups)],
+   ["Total meal payments",money(totalMeals)]].map(function(r){
+     return '<div class="panel" style="margin:0;text-align:center"><div class="balance-big" style="font-size:30px">'+r[1]+'</div><p class="muted" style="margin:0">'+r[0]+'</p></div>';}).join("")+
+  '</div><h3 style="margin-top:20px">Manage lounges</h3>'+
+  DB.lounges.map(function(l){
+    return '<form class="menu-item" data-admin-lounge="'+l.id+'" style="align-items:end"><span style="flex:1">'+
+      '<strong>'+esc(l.name)+'</strong> <span class="tag">'+esc(l.status)+'</span><br />'+
+      '<input name="name" value="'+esc(l.name)+'" style="margin-top:6px" aria-label="Lounge name" /> '+
+      '<input name="area" value="'+esc(l.area)+'" aria-label="Area" /></span>'+
+      '<span><label class="small">Status<br /><select name="status">'+
+      ["approved","pending","suspended","removed"].map(function(s){
+        return '<option value="'+s+'"'+(l.status===s?" selected":"")+'>'+s+'</option>';}).join("")+'</select></label></span>'+
+      '<button class="btn ghost small-btn" type="submit">Save</button></form>';}).join("")+
+  '<h3 style="margin-top:20px">Manage users</h3>'+
+  DB.users.map(function(u){
+    return '<form class="menu-item" data-admin-user="'+u.id+'" style="align-items:end"><span style="flex:1">'+
+      '<strong>'+esc(u.name)+'</strong> <span class="tag">'+esc(u.role)+'</span> <span class="tag">'+esc(u.status)+'</span><br />'+
+      '<span class="muted small">'+esc(u.contact)+'</span></span>'+
+      '<span><label class="small">Status<br /><select name="status">'+
+      ["active","suspended","removed"].map(function(s){
+        return '<option value="'+s+'"'+(u.status===s?" selected":"")+'>'+s+'</option>';}).join("")+'</select></label></span>'+
+      '<button class="btn ghost small-btn" type="submit">Save</button></form>';}).join("")+
+  '</section>';
+}
+function accountExtraHtml(user){
+  var mine=myContracts();
+  var html=mine.length?'<section class="panel"><h3>My contract balance</h3>'+mine.map(function(c){var l=loungeById(c.loungeId);
+      return '<div class="info-row"><span>'+esc(l?l.name:"Lounge")+' · '+c.durationMonths+' month(s) · '+c.discountPercent+'% off · expires '+fmtDate(c.expiryDate)+'</span><b>'+money(c.balance)+'</b></div>';}).join("")+
+      '<p><a class="btn green" href="#/contract">Open contract, pay &amp; history</a></p></section>'
+    :'<section class="panel"><h3>My contract</h3><p class="muted">No contract account yet.</p><p><a class="btn green" href="#/contract">See contract offers</a></p></section>';
+  return html+ownerPanelHtml(user)+adminPanelHtml(user);
+}
+function wireAccountForms(){
+  var user=currentUser();if(!user)return;
+  document.querySelectorAll("[data-owner-lounge]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      var l=loungeById(form.getAttribute("data-owner-lounge"));
+      if(!l||!canEditLounge(user,l)){flash("Rejected: you can update only your own lounge.","error");renderAccount();return;}
+      var f=new FormData(form);
+      ["name","tagline","description","area","locationDetail","contact"].forEach(function(k){l[k]=String(f.get(k)).trim();});
+      l.openHour=Math.min(23,Math.max(0,Number(f.get("openHour"))||0));
+      l.closeHour=Math.min(24,Math.max(1,Number(f.get("closeHour"))||22));
+      l.seatsTotal=Math.max(0,Number(f.get("seatsTotal"))||0);
+      l.seatsFree=Math.min(l.seatsTotal,Math.max(0,Number(f.get("seatsFree"))||0));
+      l.priceLevel=Number(f.get("priceLevel"))||1;
+      save();flash("Lounge information saved.");renderAccount();});
+  });
+  document.querySelectorAll("[data-owner-menu]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      var parts=form.getAttribute("data-owner-menu").split(":"),l=loungeById(parts[0]);
+      if(!l||!canEditLounge(user,l)){flash("Rejected: you can update only your own lounge menu.","error");renderAccount();return;}
+      var item=l.menu.filter(function(m){return m.id===parts[1];})[0],f=new FormData(form);
+      item.price=Math.max(0,Number(f.get("price"))||0);
+      item.available=f.get("available")==="yes";
+      item.description=String(f.get("description")).trim();
+      item.updatedAt=new Date().toISOString();l.menuUpdatedAt=item.updatedAt;
+      save();flash("Menu item saved. Last updated time is now.");renderAccount();});
+  });
+  document.querySelectorAll("[data-owner-menu-add]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      var l=loungeById(form.getAttribute("data-owner-menu-add"));
+      if(!l||!canEditLounge(user,l)){flash("Rejected: you can update only your own lounge menu.","error");renderAccount();return;}
+      var f=new FormData(form),now=new Date().toISOString();
+      l.menu.push({id:uid("item"),name:String(f.get("name")).trim(),category:String(f.get("category")),
+        description:String(f.get("description")).trim(),price:Math.max(0,Number(f.get("price"))||0),
+        available:true,updatedAt:now});
+      l.menuUpdatedAt=now;save();flash("Menu item added.");renderAccount();});
+  });
+  document.querySelectorAll("[data-owner-offer]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      var o=DB.offers.filter(function(x){return x.id===form.getAttribute("data-owner-offer");})[0];
+      var l=o?loungeById(o.loungeId):null;
+      if(!o||!l||!canEditLounge(user,l)){flash("Rejected: you can edit offers only for your own lounge.","error");renderAccount();return;}
+      var f=new FormData(form);o.text=String(f.get("text")).trim();
+      o.startDate=new Date(String(f.get("startDate"))).toISOString();
+      o.endDate=new Date(String(f.get("endDate"))+"T23:59:59").toISOString();
+      save();flash("Offer saved.");renderAccount();});
+  });
+  document.querySelectorAll("[data-owner-offer-add]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      var l=loungeById(form.getAttribute("data-owner-offer-add"));
+      if(!l||!canEditLounge(user,l)){flash("Rejected: you can post offers only for your own lounge.","error");renderAccount();return;}
+      var f=new FormData(form);
+      DB.offers.push({id:uid("offer"),loungeId:l.id,type:String(f.get("type")),text:String(f.get("text")).trim(),
+        startDate:new Date(String(f.get("startDate"))).toISOString(),
+        endDate:new Date(String(f.get("endDate"))+"T23:59:59").toISOString()});
+      save();flash("Offer posted.");renderAccount();});
+  });
+  document.querySelectorAll("[data-owner-contract-offer]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      var c=DB.contractOffers.filter(function(x){return x.id===form.getAttribute("data-owner-contract-offer");})[0];
+      var l=c?loungeById(c.loungeId):null;
+      if(!c||!l||!canEditLounge(user,l)){flash("Rejected: you can edit contract offers only for your own lounge.","error");renderAccount();return;}
+      var f=new FormData(form);
+      c.durationMonths=Math.max(1,Number(f.get("durationMonths"))||1);
+      c.discountPercent=Math.min(90,Math.max(0,Number(f.get("discountPercent"))||0));
+      c.dailyLimit=Math.max(1,Number(f.get("dailyLimit"))||1);
+      c.terms=String(f.get("terms")).trim();c.rules=String(f.get("rules")).trim();
+      save();flash("Contract offer saved.");renderAccount();});
+  });
+  document.querySelectorAll("[data-owner-contract-add]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      var l=loungeById(form.getAttribute("data-owner-contract-add"));
+      if(!l||!canEditLounge(user,l)){flash("Rejected: you can add contract offers only for your own lounge.","error");renderAccount();return;}
+      var f=new FormData(form);
+      DB.contractOffers.push({id:uid("contract-offer"),loungeId:l.id,
+        durationMonths:Math.max(1,Number(f.get("durationMonths"))||1),
+        discountPercent:Math.min(90,Math.max(0,Number(f.get("discountPercent"))||0)),
+        dailyLimit:Math.max(1,Number(f.get("dailyLimit"))||1),
+        terms:String(f.get("terms")).trim(),rules:String(f.get("rules")).trim()});
+      save();flash("Contract offer added.");renderAccount();});
+  });
+  document.querySelectorAll("[data-owner-deduct]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      var l=loungeById(form.getAttribute("data-owner-deduct"));
+      if(!l||!canEditLounge(user,l)){flash("Rejected: you can record deductions only for your own lounge.","error");renderAccount();return;}
+      var f=new FormData(form),contract=contractById(String(f.get("contractId")));
+      var amount=Number(f.get("amount")),mealName=String(f.get("mealName")).trim();
+      if(!contract||contract.loungeId!==l.id||!amount||amount<=0){flash("Choose a correct contract and amount.","error");renderAccount();return;}
+      if(contractStatus(contract)!=="active"){flash("This contract is "+contractStatus(contract)+".","error");renderAccount();return;}
+      if(discountedMealsToday(contract.id)>=contract.dailyLimit){
+        flash("Daily discounted-meal limit reached for this customer.","error");renderAccount();return;}
+      var discount=Math.round(amount*contract.discountPercent)/100;
+      var payable=Math.round((amount-discount)*100)/100;
+      if(payable>contract.balance){flash("Rejected: balance is not enough. Remaining balance: "+money(contract.balance),"error");renderAccount();return;}
+      contract.balance=Math.round((contract.balance-payable)*100)/100;
+      recordTxn(contract,"meal",mealName,payable,discount,user.id);
+      save();flash("Deduction recorded: "+money(payable)+". Balance left: "+money(contract.balance)+".");renderAccount();});
+  });
+  document.querySelectorAll("[data-admin-lounge]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      if(user.role!=="admin"){flash("Admin only.","error");renderAccount();return;}
+      var l=loungeById(form.getAttribute("data-admin-lounge")),f=new FormData(form);
+      l.name=String(f.get("name")).trim();l.area=String(f.get("area")).trim();l.status=String(f.get("status"));
+      save();flash("Lounge saved: "+l.name+" is now "+l.status+".");renderAccount();});
+  });
+  document.querySelectorAll("[data-admin-user]").forEach(function(form){
+    form.addEventListener("submit",function(e){e.preventDefault();
+      if(user.role!=="admin"){flash("Admin only.","error");renderAccount();return;}
+      var u=userById(form.getAttribute("data-admin-user"));
+      u.status=String(new FormData(form).get("status"));
+      if(u.status!=="active"&&DB.sessionUserId===u.id)DB.sessionUserId=null;
+      save();flash("User saved: "+u.name+" is now "+u.status+".");renderAccount();});
+  });
+}
+
+/* ---------- Phase 4: PWA install (FR-41) ---------- */
+window.addEventListener("beforeinstallprompt",function(e){e.preventDefault();installPrompt=e;});
+function installApp(){
+  if(installPrompt){installPrompt.prompt();installPrompt.userChoice.then(function(){installPrompt=null;});}
+  else toast("Open the browser menu and tap Install app / Add to Home screen.");
+}
+if("serviceWorker" in navigator&&location.protocol.indexOf("http")===0){
+  window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){});});
+}
+
 
 /* ---------- router + events ---------- */
 function setActiveNav(name){
@@ -677,6 +999,23 @@ document.addEventListener("click",function(e){
     if(i>=0)DB.favorites.splice(i,1);else DB.favorites.push(id);save();route();return;}
   var chip=e.target.closest("[data-filter]");
   if(chip){ui.filter=chip.getAttribute("data-filter");renderHome();return;}
+  var routeBtn=e.target.closest("[data-route]");
+  if(routeBtn){var rid=routeBtn.getAttribute("data-route");
+    if(location.hash.indexOf("#/map")===0)showRoute(rid);else location.hash="#/map/"+rid;return;}
+  var openBtn=e.target.closest("[data-open-lounge]");
+  if(openBtn){location.hash="#/lounge/"+openBtn.getAttribute("data-open-lounge");return;}
+  var offerEnd=e.target.closest("[data-offer-end]");
+  if(offerEnd){var oEnd=DB.offers.filter(function(x){return x.id===offerEnd.getAttribute("data-offer-end");})[0];
+    var userE=currentUser(),lE=oEnd?loungeById(oEnd.loungeId):null;
+    if(oEnd&&lE&&canEditLounge(userE,lE)){oEnd.endDate=new Date(Date.now()-1000).toISOString();save();flash("Offer ended. It is now hidden.");}
+    else flash("Rejected: you can end offers only for your own lounge.","error");
+    renderAccount();return;}
+  var contractEnd=e.target.closest("[data-contract-offer-end]");
+  if(contractEnd){var cEnd=DB.contractOffers.filter(function(x){return x.id===contractEnd.getAttribute("data-contract-offer-end");})[0];
+    var userC=currentUser(),lC=cEnd?loungeById(cEnd.loungeId):null;
+    if(cEnd&&lC&&canEditLounge(userC,lC)){DB.contractOffers=DB.contractOffers.filter(function(x){return x.id!==cEnd.id;});save();flash("Contract offer ended.");}
+    else flash("Rejected: you can end contract offers only for your own lounge.","error");
+    renderAccount();return;}
   var tc=e.target.closest("[data-topup-confirm]");
   if(tc){var user2=currentUser();var req=DB.topupRequests.filter(function(r){return r.id===tc.getAttribute("data-topup-confirm");})[0];
     if(req&&user2&&req.status==="pending"){var c2=contractById(req.contractId);var l2=c2?loungeById(c2.loungeId):null;
