@@ -3,82 +3,38 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Haramaya Lounges — Find a lounge inside Haramaya University</title>
-<meta name="description" content="Choose a lounge inside Haramaya University. See menus, prices and availability, and follow the map to find it." />
+<title>Haramaya Lounges — Lounges, menus, offers, contracts and map</title>
+<meta name="description" content="Haramaya Lounges: choose a lounge inside Haramaya University, see menus, prices and availability, compare lounges, see offers and ratings, open a contract account with prepaid balance, and follow the campus map. Built from the University Lounges SRS (FR-01 to FR-41) with clearly labelled sample data." />
+<meta name="theme-color" content="#2b2118" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="vendor/leaflet.css" />
 <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
 <header class="topbar">
-  <a class="brand" href="#" data-nav="home"><span class="brand-mark">HL</span> Haramaya Lounges</a>
-  <nav class="topnav">
-    <button data-nav="home" class="nav-btn is-active">Lounges</button>
-    <button data-nav="map" class="nav-btn">Campus map</button>
+  <a class="brand" href="#/"><span class="brand-mark">HL</span><span>Haramaya Lounges<small>Inside Haramaya University</small></span></a>
+  <nav class="topnav" aria-label="Main">
+    <a href="#/" data-nav="home">Lounges</a>
+    <a href="#/offers" data-nav="offers">Offers</a>
+    <a href="#/map" data-nav="map">Map</a>
+    <a href="#/contract" data-nav="contract">Contract</a>
+    <a href="#/account" data-nav="account">Account</a>
   </nav>
 </header>
-
-<main>
-  <!-- HOME / LIST -->
-  <section id="view-home" class="view is-active">
-    <div class="hero">
-      <p class="eyebrow">Inside Haramaya University</p>
-      <h1>Find your lounge.<br />See the menu. Follow the map.</h1>
-      <p class="hero-sub">Choose a lounge, check prices and free seats, then walk there with the map inside this app.</p>
-      <div class="search-row">
-        <input id="search" type="search" placeholder="Search lounge, food, coffee…" aria-label="Search lounges" />
-      </div>
-      <div class="chips" id="filters" role="tablist" aria-label="Filter lounges">
-        <button class="chip is-active" data-filter="all">All</button>
-        <button class="chip" data-filter="open">Open now</button>
-        <button class="chip" data-filter="seats">Seats free</button>
-        <button class="chip" data-filter="quiet">Quiet study</button>
-        <button class="chip" data-filter="food">Food</button>
-        <button class="chip" data-filter="coffee">Coffee</button>
-        <button class="chip" data-filter="low">Low price</button>
-        <button class="chip" data-filter="fav">★ Saved</button>
-      </div>
-      <p class="demo-note">Basic version — lounge names, menus, prices and pins are <strong>sample data</strong> for now. Real data will replace them.</p>
-    </div>
-
-    <div class="section-head">
-      <h2 id="list-title">All lounges</h2>
-      <span id="list-count" class="muted"></span>
-    </div>
-    <div id="cards" class="cards"></div>
-    <p id="empty" class="empty" hidden>No lounge found. Try another search.</p>
-  </section>
-
-  <!-- DETAIL -->
-  <section id="view-detail" class="view">
-    <button class="back-btn" data-nav="home">← All lounges</button>
-    <div id="detail"></div>
-  </section>
-
-  <!-- MAP -->
-  <section id="view-map" class="view">
-    <div class="section-head">
-      <h2>Campus map</h2>
-      <button id="locate-btn" class="small-btn">Use my location</button>
-    </div>
-    <p class="muted map-help">Tap a pin to see the lounge. Tap “Show route” and follow the line from the Main Gate — or from your location.</p>
-    <div id="map"></div>
-    <div id="route-box" class="route-box" hidden></div>
-    <div id="map-list" class="map-list"></div>
-  </section>
-</main>
-
+<main id="app" class="app" aria-live="polite"></main>
 <footer>
-  <p>Haramaya Lounges · Basic version · Map © OpenStreetMap contributors</p>
+  <p>Haramaya Lounges · University Lounges SRS build · Sample data is labelled sample · Map © OpenStreetMap contributors</p>
 </footer>
-
-<nav class="bottomnav">
-  <button data-nav="home" class="nav-btn is-active">Lounges</button>
-  <button data-nav="map" class="nav-btn">Map</button>
+<nav class="bottomnav" aria-label="Main">
+  <a href="#/" data-nav="home">Lounges</a>
+  <a href="#/offers" data-nav="offers">Offers</a>
+  <a href="#/map" data-nav="map">Map</a>
+  <a href="#/contract" data-nav="contract">Contract</a>
+  <a href="#/account" data-nav="account">Account</a>
 </nav>
-
+<div id="toast" class="toast" hidden></div>
 <script src="vendor/leaflet.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>

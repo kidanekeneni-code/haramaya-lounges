@@ -1,226 +1,435 @@
-// Haramaya Lounges — basic version app logic.
+// Haramaya Lounges — University Lounges SRS build (FR-01..FR-41).
+// Static PWA + localStorage demo database on one device. Sample data is labelled sample.
 (function () {
-  var lounges = window.LOUNGES || [];
-  var state = {
-    view: "home",
-    filter: "all",
-    search: "",
-    selectedId: null,
-    menuTab: "All",
-    favorites: JSON.parse(localStorage.getItem("campus-lounges-favs") || "[]"),
-    userLocation: null
+"use strict";
+var STORE_KEY = "haramaya-lounges-v2";
+var app = document.getElementById("app");
+var ui = { search:"", filter:"all", sort:"rating", compare:[], menuTab:"All",
+  offerFilter:"all", userLocation:null, routeLoungeId:null, flash:"", flashType:"success" };
+var mapObj = null, markers = {}, routeLine = null, userMarker = null, installPrompt = null;
+
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
+function uid(p){return p+"-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,8);}
+function money(n){return Number(n||0).toLocaleString("en-US",{maximumFractionDigits:2})+" ETB";}
+function fmtDate(iso){if(!iso)return"—";var d=new Date(iso);return isNaN(d)?String(iso):d.toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"});}
+function fmtDateTime(iso){if(!iso)return"—";var d=new Date(iso);return isNaN(d)?String(iso):d.toLocaleString("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit"});}
+function addDays(base,days){var d=new Date(base);d.setDate(d.getDate()+days);return d.toISOString();}
+function addMonths(base,months){var d=new Date(base);d.setMonth(d.getMonth()+months);return d.toISOString();}
+function todayKey(){return new Date().toISOString().slice(0,10);}
+function toast(msg){var t=document.getElementById("toast");t.textContent=msg;t.hidden=false;clearTimeout(t._h);t._h=setTimeout(function(){t.hidden=true;},3400);}
+function flash(msg,type){ui.flash=msg;ui.flashType=type||"success";}
+function flashHtml(){if(!ui.flash)return"";var h='<p class="'+(ui.flashType==="error"?"error":"success")+'">'+esc(ui.flash)+"</p>";ui.flash="";return h;}
+
+/* ---------- password hashing: SHA-256 + salt, never plain text (NFR-05) ---------- */
+function fallbackHash(str){var h1=0xdeadbeef,h2=0x41c6ce57;for(var i=0;i<str.length;i++){var ch=str.charCodeAt(i);h1=Math.imul(h1^ch,2654435761);h2=Math.imul(h2^ch,1597334677);}h1=Math.imul(h1^(h1>>>16),2246822507)^Math.imul(h2^(h2>>>13),3266489909);h2=Math.imul(h2^(h2>>>16),2246822507)^Math.imul(h1^(h1>>>13),3266489909);return"fallback-"+(h2>>>0).toString(16)+(h1>>>0).toString(16);}
+function hashPassword(password,salt){
+  var text=salt+"::"+password;
+  if(window.crypto&&crypto.subtle&&window.TextEncoder){
+    return crypto.subtle.digest("SHA-256",new TextEncoder().encode(text)).then(function(buf){
+      return "sha256-"+Array.prototype.map.call(new Uint8Array(buf),function(b){return b.toString(16).padStart(2,"0");}).join("");
+    }).catch(function(){return fallbackHash(text);});
+  }
+  return Promise.resolve(fallbackHash(text));
+}
+function newSalt(){return Math.random().toString(36).slice(2,10)+Date.now().toString(36);}
+
+/* ---------- store ---------- */
+function seedState(){
+  var now=new Date();
+  return {
+    version:2, sessionUserId:null, favorites:[], resetCodes:{}, topupRequests:[],
+    users:[], // demo users are added with hashed passwords at first start
+    lounges:JSON.parse(JSON.stringify(window.SEED_LOUNGES)),
+    offers:window.SEED_OFFERS.map(function(o){return{id:o.id,loungeId:o.loungeId,type:o.type,text:o.text,
+      startDate:addDays(now,o.startOffsetDays),endDate:addDays(now,o.endOffsetDays)};}),
+    contractOffers:JSON.parse(JSON.stringify(window.SEED_CONTRACT_OFFERS)),
+    ratings:JSON.parse(JSON.stringify(window.SEED_RATINGS)),
+    contracts:[], transactions:[]
   };
-  var map = null, markers = {}, routeLine = null, userMarker = null;
-
-  function $(s) { return document.querySelector(s); }
-  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) {
-    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-  function isOpen(l) { var h = new Date().getHours(); return h >= l.openHour && h < l.closeHour; }
-  function hoursText(l) { return fmtHour(l.openHour) + " – " + fmtHour(l.closeHour); }
-  function fmtHour(h) {
-    if (h === 24) return "12:00 AM";
-    var suffix = h >= 12 ? "PM" : "AM", hh = h % 12 === 0 ? 12 : h % 12;
-    return hh + ":00 " + suffix;
-  }
-  function seatState(l) {
-    if (!isOpen(l)) return { label: "Closed now", cls: "full" };
-    if (l.seatsFree === 0) return { label: "Full — no seats free", cls: "full" };
-    if (l.seatsFree <= 10) return { label: "Busy — " + l.seatsFree + " seats free", cls: "busy" };
-    return { label: l.seatsFree + " seats free", cls: "" };
-  }
-  function priceText(l) { return l.priceLevel === 1 ? "Low price" : "Medium price"; }
-  function byId(id) { return lounges.filter(function (l) { return l.id === id; })[0]; }
-
-  function showView(name) {
-    state.view = name;
-    ["home", "detail", "map"].forEach(function (v) {
-      $("#view-" + v).classList.toggle("is-active", v === name);
+}
+var DB=null;
+function save(){try{localStorage.setItem(STORE_KEY,JSON.stringify(DB));}catch(e){}}
+function load(){
+  try{var raw=localStorage.getItem(STORE_KEY);if(raw){DB=JSON.parse(raw);if(DB&&DB.version===2)return;}}catch(e){}
+  DB=seedState();save();
+}
+function demoUsers(){
+  return [
+    {id:"user-demo",name:"Demo Customer (sample)",contact:"demo@sample.et",password:"demo1234",role:"customer",status:"active"},
+    {id:"user-owner",name:"Buna Corner Owner (sample)",contact:"owner@sample.et",password:"owner1234",role:"owner",status:"active"},
+    {id:"user-admin",name:"Admin (sample)",contact:"admin@sample.et",password:"admin1234",role:"admin",status:"active"},
+    {id:"user-owner-2",name:"Library Terrace Owner (sample)",contact:"owner2@sample.et",password:"owner1234",role:"owner",status:"active"},
+    {id:"user-owner-3",name:"Student Union Owner (sample)",contact:"owner3@sample.et",password:"owner1234",role:"owner",status:"active"},
+    {id:"user-owner-4",name:"Green Garden Owner (sample)",contact:"owner4@sample.et",password:"owner1234",role:"owner",status:"active"},
+    {id:"user-owner-5",name:"Dorm Block Owner (sample)",contact:"owner5@sample.et",password:"owner1234",role:"owner",status:"active"},
+    {id:"user-owner-6",name:"Science Café Owner (sample)",contact:"owner6@sample.et",password:"owner1234",role:"owner",status:"active"}
+  ];
+}
+function ensureDemoUsers(){
+  var missing=demoUsers().filter(function(d){return !DB.users.some(function(u){return u.id===d.id;});});
+  if(!missing.length)return Promise.resolve();
+  return Promise.all(missing.map(function(d){
+    var salt=newSalt();
+    return hashPassword(d.password,salt).then(function(hash){
+      DB.users.push({id:d.id,name:d.name,contact:d.contact,role:d.role,status:d.status,
+        salt:salt,passwordHash:hash,createdAt:new Date().toISOString(),sample:true});
     });
-    document.querySelectorAll(".nav-btn").forEach(function (b) {
-      b.classList.toggle("is-active", b.dataset.nav === name || (name === "detail" && b.dataset.nav === "home"));
-    });
-    window.scrollTo({ top: 0 });
-    if (name === "map") initMap();
-  }
+  })).then(save);
+}
+function currentUser(){return DB.users.filter(function(u){return u.id===DB.sessionUserId;})[0]||null;}
+function userById(id){return DB.users.filter(function(u){return u.id===id;})[0]||null;}
+function loungeById(id){return DB.lounges.filter(function(l){return l.id===id;})[0]||null;}
+function visibleLounges(){return DB.lounges.filter(function(l){return l.status!=="removed"&&l.status!=="suspended";});}
+function isOpen(l){var h=new Date().getHours();return h>=l.openHour&&h<l.closeHour;}
+function fmtHour(h){if(h===24)return"12:00 AM";var s=h>=12?"PM":"AM",hh=h%12===0?12:h%12;return hh+":00 "+s;}
+function hoursText(l){return fmtHour(l.openHour)+" – "+fmtHour(l.closeHour);}
+function priceText(l){return l.priceLevel===1?"Low price":l.priceLevel===2?"Medium price":"High price";}
+function ratingsFor(id){return DB.ratings.filter(function(r){return r.loungeId===id;});}
+function ratingAvg(id){var r=ratingsFor(id);if(!r.length)return 0;return r.reduce(function(a,x){return a+x.stars;},0)/r.length;}
+function ratingText(id){var r=ratingsFor(id);if(!r.length)return"No ratings yet";return ratingAvg(id).toFixed(1)+" ("+r.length+(r.length===1?" rating":" ratings")+")";}
+function starsText(n){var full=Math.round(n),s="";for(var i=1;i<=5;i++)s+=i<=full?"★":"☆";return s;}
+function seatState(l){
+  if(!isOpen(l))return{label:"Closed now",cls:"full"};
+  if(l.seatsFree===0)return{label:"Full — no seats free",cls:"full"};
+  if(l.seatsFree<=10)return{label:"Busy — "+l.seatsFree+" seats free",cls:"busy"};
+  return{label:l.seatsFree+" seats free",cls:""};
+}
+function currentOffers(){var now=new Date();return DB.offers.filter(function(o){
+  return new Date(o.startDate)<=now&&new Date(o.endDate)>=now&&loungeById(o.loungeId)&&loungeById(o.loungeId).status==="approved";});}
+function offersFor(id){return currentOffers().filter(function(o){return o.loungeId===id;});}
+function contractOffersFor(id){return DB.contractOffers.filter(function(c){return c.loungeId===id;});}
+function distanceKm(a,b){var R=6371,dLat=(b[0]-a[0])*Math.PI/180,dLng=(b[1]-a[1])*Math.PI/180;
+  var x=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(a[0]*Math.PI/180)*Math.cos(b[0]*Math.PI/180)*Math.sin(dLng/2)*Math.sin(dLng/2);
+  return R*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x));}
+function requireLogin(next){
+  if(currentUser())return true;
+  flash("Please log in first.","error");location.hash="#/login";return false;
+}
 
-  function filtered() {
-    var q = state.search.trim().toLowerCase();
-    return lounges.filter(function (l) {
-      if (state.filter === "open" && !isOpen(l)) return false;
-      if (state.filter === "seats" && !(isOpen(l) && l.seatsFree > 0)) return false;
-      if (state.filter === "quiet" && l.tags.indexOf("quiet") < 0) return false;
-      if (state.filter === "food" && l.tags.indexOf("food") < 0) return false;
-      if (state.filter === "coffee" && l.tags.indexOf("coffee") < 0) return false;
-      if (state.filter === "low" && l.priceLevel !== 1) return false;
-      if (state.filter === "fav" && state.favorites.indexOf(l.id) < 0) return false;
-      if (q) {
-        var hay = (l.name + " " + l.area + " " + l.tagline + " " +
-          l.menu.map(function (m) { return m.name; }).join(" ")).toLowerCase();
-        if (hay.indexOf(q) < 0) return false;
-      }
-      return true;
-    });
-  }
-
-  function renderCards() {
-    var list = filtered();
-    $("#list-count").textContent = list.length + (list.length === 1 ? " lounge" : " lounges");
-    $("#empty").hidden = list.length > 0;
-    $("#cards").innerHTML = list.map(function (l) {
-      var open = isOpen(l), seats = seatState(l);
-      var pct = Math.round((l.seatsFree / l.seatsTotal) * 100);
-      var fav = state.favorites.indexOf(l.id) >= 0;
-      return '<article class="card">' +
-        '<div class="card-img"><img src="' + l.image + '" alt="' + esc(l.name) + '" />' +
-        '<span class="status ' + (open ? "open" : "closed") + '">' + (open ? "Open now" : "Closed") + "</span>" +
-        '<button class="fav-btn' + (fav ? " is-fav" : "") + '" data-fav="' + l.id + '" aria-label="Save ' + esc(l.name) + '">★</button></div>' +
-        '<div class="card-body"><h3>' + esc(l.name) + "</h3>" +
-        '<p class="tagline">' + esc(l.tagline) + "</p>" +
-        '<div class="meta"><span>📍 ' + esc(l.area) + "</span><span>🕐 " + hoursText(l) + "</span>" +
-        "<span>🚶 " + l.walkMinutes + " min from gate</span><span>" + priceText(l) + "</span></div>" +
-        '<div class="seats ' + seats.cls + '"><span>' + seats.label + '</span>' +
-        '<span class="seats-bar"><i style="width:' + (open ? pct : 0) + '%"></i></span></div>' +
-        '<div class="card-actions">' +
-        '<button class="btn btn-primary" data-open="' + l.id + '">Menu &amp; details</button>' +
-        '<button class="btn btn-ghost" data-route="' + l.id + '">Map route</button>' +
-        "</div></div></article>";
-    }).join("");
-  }
-
-  function renderDetail(id) {
-    var l = byId(id); if (!l) return;
-    state.selectedId = id;
-    var open = isOpen(l), seats = seatState(l);
-    var cats = ["All"].concat(l.menu.map(function (m) { return m.category; })
-      .filter(function (c, i, a) { return a.indexOf(c) === i; }));
-    if (cats.indexOf(state.menuTab) < 0) state.menuTab = "All";
-    var items = l.menu.filter(function (m) { return state.menuTab === "All" || m.category === state.menuTab; });
-
-    $("#detail").innerHTML =
-      '<div class="detail-hero"><img src="' + l.image + '" alt="' + esc(l.name) + '" />' +
-      '<span class="status ' + (open ? "open" : "closed") + '">' + (open ? "Open now" : "Closed now") + "</span></div>" +
-      '<div class="detail-title"><h2>' + esc(l.name) + '</h2><p class="tagline">' + esc(l.tagline) + "</p>" +
-      "<p>" + esc(l.description) + "</p></div>" +
-      '<div class="detail-grid">' +
-        '<div class="panel"><h3>Menu &amp; prices</h3>' +
-          '<div class="menu-tabs">' + cats.map(function (c) {
-            return '<button class="chip' + (state.menuTab === c ? " is-active" : "") + '" data-menutab="' + c + '">' + c + "</button>";
-          }).join("") + "</div>" +
-          items.map(function (m) {
-            return '<div class="menu-item' + (m.available ? "" : " sold-out") + '"><span>' + esc(m.name) +
-              (m.available ? "" : '<span class="sold-tag">Sold out</span>') +
-              '</span><span class="price">' + m.price + " ETB</span></div>";
-          }).join("") +
-        "</div>" +
-        '<div class="panel"><h3>Good to know</h3>' +
-          '<div class="info-row"><span>Availability</span><b>' + seats.label + "</b></div>" +
-          '<div class="info-row"><span>Seats</span><b>' + l.seatsFree + " free of " + l.seatsTotal + "</b></div>" +
-          '<div class="info-row"><span>Opening hours</span><b>' + hoursText(l) + "</b></div>" +
-          '<div class="info-row"><span>Location</span><b>' + esc(l.locationDetail) + "</b></div>" +
-          '<div class="info-row"><span>Walk from Main Gate</span><b>About ' + l.walkMinutes + " min</b></div>" +
-          '<div class="info-row"><span>Prices</span><b>' + priceText(l) + "</b></div>" +
-          '<button class="btn btn-primary route-btn" data-route="' + l.id + '">Show route on map</button>' +
-        "</div>" +
-      "</div>";
-    showView("detail");
-  }
-
-  function initMap() {
-    if (!$("#map-list").innerHTML) {
-      $("#map-list").innerHTML = lounges.map(function (l) {
-        return '<button class="map-item" data-route="' + l.id + '"><b>' + esc(l.name) + "</b><span>" +
-          esc(l.area) + " · " + seatState(l).label + " · " + l.walkMinutes + " min walk</span></button>";
-      }).join("");
+/* ---------- Phase 1: browsing, search, filter, sort, compare, menu (FR-05..FR-14) ---------- */
+function filteredLounges(){
+  var q=ui.search.trim().toLowerCase();
+  var list=visibleLounges().filter(function(l){
+    if(l.status!=="approved")return false;
+    if(ui.filter==="open"&&!isOpen(l))return false;
+    if(ui.filter==="seats"&&!(isOpen(l)&&l.seatsFree>0))return false;
+    if(ui.filter==="quiet"&&l.tags.indexOf("quiet")<0)return false;
+    if(ui.filter==="food"&&l.tags.indexOf("food")<0)return false;
+    if(ui.filter==="coffee"&&l.tags.indexOf("coffee")<0)return false;
+    if(ui.filter==="low"&&l.priceLevel!==1)return false;
+    if(ui.filter==="rating4"&&ratingAvg(l.id)<4)return false;
+    if(ui.filter==="meal-available"&&!l.menu.some(function(m){return m.available;}))return false;
+    if(ui.filter==="fav"&&DB.favorites.indexOf(l.id)<0)return false;
+    if(q){var hay=(l.name+" "+l.area+" "+l.tagline+" "+l.menu.map(function(m){return m.name;}).join(" ")).toLowerCase();
+      if(hay.indexOf(q)<0)return false;}
+    return true;
+  });
+  list.sort(function(a,b){
+    if(ui.sort==="price")return a.priceLevel-b.priceLevel||ratingAvg(b.id)-ratingAvg(a.id);
+    if(ui.sort==="distance"){
+      if(ui.userLocation)return distanceKm(ui.userLocation,[a.lat,a.lng])-distanceKm(ui.userLocation,[b.lat,b.lng]);
+      return a.walkMinutes-b.walkMinutes;
     }
-    if (!window.L) return;
-    if (!map) {
-      map = L.map("map").setView(window.CAMPUS_CENTER, 17);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19, attribution: "© OpenStreetMap contributors"
-      }).addTo(map);
-      L.marker([window.MAIN_GATE.lat, window.MAIN_GATE.lng])
-        .addTo(map).bindPopup("<b>Main Gate</b><br>Sample start point");
-      lounges.forEach(function (l) {
-        var icon = L.divIcon({ className: "", html: '<div class="pin' + (isOpen(l) ? "" : " closed") + '">' + esc(l.name) + "</div>",
-          iconSize: null, iconAnchor: [30, 14] });
-        markers[l.id] = L.marker([l.lat, l.lng], { icon: icon }).addTo(map)
-          .bindPopup("<b>" + esc(l.name) + "</b><br>" + esc(l.area) + "<br>" + seatState(l).label +
-            '<br><button class="popup-btn" data-open="' + l.id + '">Menu &amp; details</button> ' +
-            '<button class="popup-btn" data-route="' + l.id + '">Show route</button>');
+    if(ui.sort==="name")return a.name.localeCompare(b.name);
+    return ratingAvg(b.id)-ratingAvg(a.id);
+  });
+  return list;
+}
+function loungeCard(l){
+  var open=isOpen(l),seats=seatState(l),pct=l.seatsTotal?Math.round(l.seatsFree/l.seatsTotal*100):0;
+  var fav=DB.favorites.indexOf(l.id)>=0, checked=ui.compare.indexOf(l.id)>=0;
+  return '<article class="card"><div class="card-img"><img src="'+esc(l.image)+'" alt="'+esc(l.name)+' (sample photo)" />'+
+    '<span class="status'+(open?"":" closed")+'">'+(open?"Open now":"Closed")+'</span>'+
+    '<button class="fav-btn'+(fav?" is-fav":"")+'" data-fav="'+l.id+'" aria-label="Save '+esc(l.name)+'">★</button></div>'+
+    '<div class="card-body"><h3>'+esc(l.name)+'</h3><p class="tagline">'+esc(l.tagline)+'</p>'+
+    '<div class="meta"><span>📍 '+esc(l.area)+'</span><span>🕐 '+hoursText(l)+'</span><span>🚶 '+l.walkMinutes+' min from gate</span></div>'+
+    '<div class="meta"><span class="stars">'+starsText(ratingAvg(l.id))+'</span><span>'+ratingText(l.id)+'</span><span>'+priceText(l)+'</span></div>'+
+    '<div class="seats '+seats.cls+'"><span>'+seats.label+'</span><span class="seats-bar"><i style="width:'+(open?pct:0)+'%"></i></span></div>'+
+    '<label class="compare-check"><input type="checkbox" data-compare="'+l.id+'"'+(checked?" checked":"")+' /> Compare this lounge</label>'+
+    '<div class="card-actions"><a class="btn" href="#/lounge/'+l.id+'">Menu &amp; details</a>'+
+    '<a class="btn ghost" href="#/map/'+l.id+'">Map route</a></div></div></article>';
+}
+function mealResultsHtml(){
+  var q=ui.search.trim().toLowerCase();if(q.length<2)return"";
+  var rows=[];
+  visibleLounges().forEach(function(l){l.menu.forEach(function(m){
+    if(m.name.toLowerCase().indexOf(q)>=0)rows.push({lounge:l,item:m});});});
+  if(!rows.length)return"";
+  return '<section class="panel"><h3>Meals matching “'+esc(ui.search)+'”</h3>'+
+    '<p class="muted small">Meal search across all lounges (sample menu data).</p><div class="table-wrap"><table>'+
+    '<tr><th>Meal</th><th>Lounge</th><th>Price</th><th>Availability</th><th>Last updated</th></tr>'+
+    rows.map(function(r){return '<tr><td><a href="#/lounge/'+r.lounge.id+'">'+esc(r.item.name)+'</a></td><td>'+esc(r.lounge.name)+
+      '</td><td>'+money(r.item.price)+'</td><td>'+(r.item.available?'<span class="avail-tag">Available</span>':'<span class="sold-tag">Sold out</span>')+
+      '</td><td>'+fmtDateTime(r.item.updatedAt||r.lounge.menuUpdatedAt)+'</td></tr>';}).join("")+
+    '</table></div></section>';
+}
+function compareHtml(){
+  var list=ui.compare.map(loungeById).filter(Boolean);
+  if(list.length<2)return list.length?'<p class="demo-note">Choose one more lounge to compare side by side.</p>':"";
+  function avg(l){return l.menu.length?l.menu.reduce(function(a,m){return a+m.price;},0)/l.menu.length:0;}
+  function cheapest(l){var a=l.menu.filter(function(m){return m.available;});if(!a.length)a=l.menu;
+    return a.slice().sort(function(x,y){return x.price-y.price;})[0];}
+  function contractSummary(l){var c=contractOffersFor(l.id);if(!c.length)return"No contract offer";
+    return c.map(function(x){return x.durationMonths+" month, "+x.discountPercent+"% off";}).join("; ");}
+  var rows=[
+    ["Area",function(l){return esc(l.area);}],
+    ["Open / hours",function(l){return (isOpen(l)?"Open now":"Closed")+" · "+hoursText(l);}],
+    ["Rating",function(l){return starsText(ratingAvg(l.id))+" "+ratingText(l.id);}],
+    ["Price level",function(l){return priceText(l);}],
+    ["Average menu price",function(l){return money(Math.round(avg(l)));}],
+    ["Cheapest available meal",function(l){var c=cheapest(l);return c?esc(c.name)+" — "+money(c.price):"—";}],
+    ["Current offers",function(l){return offersFor(l.id).length+" offer(s)";}],
+    ["Contract terms",function(l){return esc(contractSummary(l));}],
+    ["Seats",function(l){return seatState(l).label;}],
+    ["Walk from Main Gate",function(l){return l.walkMinutes+" min";}]
+  ];
+  return '<section class="panel"><h3>Compare lounges</h3><div class="table-wrap"><table><tr><th></th>'+
+    list.map(function(l){return '<th><a href="#/lounge/'+l.id+'">'+esc(l.name)+'</a></th>';}).join("")+'</tr>'+
+    rows.map(function(r){return '<tr><th>'+r[0]+'</th>'+list.map(function(l){return '<td>'+r[1](l)+'</td>';}).join("")+'</tr>';}).join("")+
+    '</table></div><p><button class="btn ghost small-btn" id="clear-compare">Clear comparison</button></p></section>';
+}
+function renderHome(){
+  var list=filteredLounges();
+  var filters=[["all","All"],["open","Open now"],["seats","Seats free"],["rating4","Rating 4+"],["meal-available","Meal available"],
+    ["quiet","Quiet study"],["food","Food"],["coffee","Coffee"],["low","Low price"],["fav","★ Saved"]];
+  app.innerHTML=flashHtml()+
+  '<section class="hero"><p class="eyebrow">Inside Haramaya University</p>'+
+  '<h1>Find your lounge.<br />See the menu. Follow the map.</h1>'+
+  '<p class="hero-sub">Choose a lounge, check menu prices and availability, compare offers and contract terms, then walk there with the map.</p>'+
+  '<div class="search-row"><input id="search" type="search" placeholder="Search lounge, area or meal…" value="'+esc(ui.search)+'" aria-label="Search lounges and meals" /></div>'+
+  '<div class="chips">'+filters.map(function(f){return '<button class="chip'+(ui.filter===f[0]?" is-active":"")+'" data-filter="'+f[0]+'">'+f[1]+'</button>';}).join("")+'</div>'+
+  '<div class="toolbar"><label>Sort by<select id="sort">'+
+    [["rating","Rating"],["price","Price level"],["distance","Distance / walk time"],["name","Name"]].map(function(s){
+      return '<option value="'+s[0]+'"'+(ui.sort===s[0]?" selected":"")+'>'+s[1]+'</option>';}).join("")+
+  '</select></label><button class="btn ghost small-btn" id="locate-sort">Use my location for distance</button></div>'+
+  '<p class="demo-note"><strong>Sample data:</strong> lounge names, menus, prices, offers, contracts, ratings and pins are sample data for now. Real data will replace them.</p></section>'+
+  mealResultsHtml()+compareHtml()+
+  '<div class="section-head"><h2>All lounges</h2><span class="muted">'+list.length+(list.length===1?" lounge":" lounges")+'</span></div>'+
+  (list.length?'<div class="cards">'+list.map(loungeCard).join("")+'</div>':'<p class="empty">No lounge found. Try another search or filter.</p>');
+  var search=document.getElementById("search");
+  search.addEventListener("input",function(){ui.search=search.value;var pos=search.selectionStart;renderHome();
+    var s2=document.getElementById("search");s2.focus();try{s2.setSelectionRange(pos,pos);}catch(e){}});
+  document.getElementById("sort").addEventListener("change",function(e){ui.sort=e.target.value;renderHome();});
+  document.getElementById("locate-sort").addEventListener("click",function(){locate(function(){ui.sort="distance";renderHome();});});
+  var cc=document.getElementById("clear-compare");if(cc)cc.addEventListener("click",function(){ui.compare=[];renderHome();});
+}
+function locate(done){
+  if(!navigator.geolocation){toast("Location is not available on this device.");if(done)done();return;}
+  navigator.geolocation.getCurrentPosition(function(pos){
+    ui.userLocation=[pos.coords.latitude,pos.coords.longitude];toast("Location found.");if(done)done();
+  },function(){toast("Location was not allowed. Written directions are shown.");if(done)done();});
+}
+function menuHtml(l){
+  var cats=["All"].concat(l.menu.map(function(m){return m.category;}).filter(function(c,i,a){return a.indexOf(c)===i;}));
+  if(cats.indexOf(ui.menuTab)<0)ui.menuTab="All";
+  var items=l.menu.filter(function(m){return ui.menuTab==="All"||m.category===ui.menuTab;});
+  return '<div class="chips">'+cats.map(function(c){return '<button class="chip'+(ui.menuTab===c?" is-active":"")+'" data-menutab="'+esc(c)+'">'+esc(c)+'</button>';}).join("")+'</div>'+
+    items.map(function(m){return '<div class="menu-item'+(m.available?"":" sold-out")+'"><span><strong>'+esc(m.name)+'</strong>'+
+      (m.available?'<span class="avail-tag">Available</span>':'<span class="sold-tag">Sold out</span>')+
+      '<br /><span class="muted small">'+esc(m.description||"")+' · '+esc(m.category)+'</span></span>'+
+      '<span class="price">'+money(m.price)+'</span></div>';}).join("")+
+    '<p class="muted small">Menu price and availability last updated: <strong>'+fmtDateTime(l.menuUpdatedAt)+'</strong> (sample data)</p>';
+}
+function detailOffersHtml(l){var o=offersFor(l.id);return o.length?o.map(offerCard).join(""):'<p class="muted">No current offer.</p>';}
+function offerCard(o){var l=loungeById(o.loungeId);return '<div class="panel offer-card"><span class="tag">'+esc(offerTypeLabel(o.type))+'</span>'+
+  '<h3 style="margin-top:8px">'+esc(l?l.name:"Lounge")+'</h3><p>'+esc(o.text)+'</p>'+
+  '<p class="muted small">'+fmtDate(o.startDate)+' – '+fmtDate(o.endDate)+' · Sample offer</p></div>';}
+function offerTypeLabel(t){return{"new-meal":"New meal","special-offer":"Special offer","student-discount":"Student discount","contract-offer":"Contract offer"}[t]||t;}
+function detailContractHtml(l){var c=contractOffersFor(l.id);
+  if(!c.length)return '<p class="muted">No contract offer.</p>';
+  return c.map(function(x){return '<div class="panel"><h3>'+x.durationMonths+' month contract — '+x.discountPercent+'% discount</h3>'+
+    '<p>'+esc(x.terms)+'</p><p><strong>Rules:</strong> '+esc(x.rules)+'</p>'+
+    '<p><a class="btn green" href="#/contract/'+l.id+'/'+x.id+'">Open this contract</a></p></div>';}).join("");}
+function detailRatingsHtml(l){return '<p><span class="stars">'+starsText(ratingAvg(l.id))+'</span> '+ratingText(l.id)+'</p>';}
+function renderDetail(id){
+  var l=loungeById(id);
+  if(!l||l.status!=="approved"){app.innerHTML='<p class="empty">Lounge not found.</p>';return;}
+  var open=isOpen(l),seats=seatState(l);
+  app.innerHTML=flashHtml()+'<a class="back-link" href="#/">← All lounges</a>'+
+  '<div class="detail-hero"><img src="'+esc(l.image)+'" alt="'+esc(l.name)+' (sample photo)" />'+
+  '<span class="status'+(open?"":" closed")+'">'+(open?"Open now":"Closed now")+'</span></div>'+
+  '<div class="section-head"><div><h2 style="font-size:clamp(30px,5vw,44px)">'+esc(l.name)+'</h2>'+
+  '<p class="tagline">'+esc(l.tagline)+'</p></div><span class="tag">Sample data</span></div>'+
+  '<p>'+esc(l.description)+'</p>'+
+  '<div class="grid2"><div>'+
+    '<section class="panel"><h3>Menu &amp; prices</h3>'+menuHtml(l)+'</section>'+
+    '<section class="panel"><h3>Offers</h3>'+detailOffersHtml(l)+'</section>'+
+    '<section class="panel"><h3>Contract offers</h3>'+detailContractHtml(l)+'</section>'+
+    '<section class="panel"><h3>Ratings &amp; reviews</h3>'+detailRatingsHtml(l)+'</section>'+
+  '</div><aside class="panel"><h3>Good to know</h3>'+
+    '<div class="info-row"><span>Rating</span><b>'+ratingText(l.id)+'</b></div>'+
+    '<div class="info-row"><span>Availability</span><b>'+seats.label+'</b></div>'+
+    '<div class="info-row"><span>Seats</span><b>'+l.seatsFree+' free of '+l.seatsTotal+'</b></div>'+
+    '<div class="info-row"><span>Opening hours</span><b>'+hoursText(l)+'</b></div>'+
+    '<div class="info-row"><span>Location</span><b>'+esc(l.locationDetail)+'</b></div>'+
+    '<div class="info-row"><span>Area</span><b>'+esc(l.area)+'</b></div>'+
+    '<div class="info-row"><span>Contact</span><b>'+esc(l.contact||"—")+'</b></div>'+
+    '<div class="info-row"><span>Walk from Main Gate</span><b>About '+l.walkMinutes+' min</b></div>'+
+    '<div class="info-row"><span>Prices</span><b>'+priceText(l)+'</b></div>'+
+    '<p><a class="btn" href="#/map/'+l.id+'" style="width:100%">Show route on map</a></p>'+
+  '</aside></div>';
+}
+
+/* ---------- Phase 1: accounts (FR-01..FR-04) ---------- */
+function demoAccountsHtml(){
+  return '<section class="panel"><h3>Sample accounts for testing</h3>'+
+  '<p class="muted small">These are sample accounts. Passwords are saved only as a secure hash.</p>'+
+  '<div class="table-wrap"><table><tr><th>Role</th><th>Phone or email</th><th>Password</th></tr>'+
+  '<tr><td>Customer</td><td>demo@sample.et</td><td>demo1234</td></tr>'+
+  '<tr><td>Lounge owner (Buna Corner)</td><td>owner@sample.et</td><td>owner1234</td></tr>'+
+  '<tr><td>Admin</td><td>admin@sample.et</td><td>admin1234</td></tr></table></div></section>';
+}
+function renderLogin(){
+  if(currentUser()){location.hash="#/account";return;}
+  app.innerHTML=flashHtml()+'<div class="section-head"><h2>Log in</h2></div>'+
+  '<form class="form panel" id="login-form"><label>Phone number or email<input name="contact" required autocomplete="username" /></label>'+
+  '<label>Password<input name="password" type="password" required autocomplete="current-password" /></label>'+
+  '<button class="btn" type="submit">Log in</button>'+
+  '<p class="small">New here? <a href="#/register">Create account</a> · <a href="#/forgot">Forgot password?</a></p></form>'+demoAccountsHtml();
+  document.getElementById("login-form").addEventListener("submit",function(e){
+    e.preventDefault();var f=new FormData(e.target);
+    var contact=String(f.get("contact")).trim().toLowerCase(),password=String(f.get("password"));
+    var user=DB.users.filter(function(u){return u.contact.toLowerCase()===contact;})[0];
+    if(!user){flash("Account not found. Check phone/email or create account.","error");renderLogin();return;}
+    if(user.status==="suspended"||user.status==="removed"){flash("This account is suspended. Talk to admin.","error");renderLogin();return;}
+    hashPassword(password,user.salt).then(function(hash){
+      if(hash!==user.passwordHash){flash("Wrong password.","error");renderLogin();return;}
+      DB.sessionUserId=user.id;save();flash("Welcome, "+user.name+".");location.hash="#/account";
+    });
+  });
+}
+function renderRegister(){
+  app.innerHTML=flashHtml()+'<div class="section-head"><h2>Create account</h2></div>'+
+  '<form class="form panel" id="register-form"><label>Full name<input name="name" required autocomplete="name" /></label>'+
+  '<label>Phone number or email<input name="contact" required autocomplete="username" /></label>'+
+  '<label>Password<span class="hint">At least 6 characters. Saved only as a secure hash.</span><input name="password" type="password" required minlength="6" autocomplete="new-password" /></label>'+
+  '<button class="btn" type="submit">Create account</button>'+
+  '<p class="small">Already have account? <a href="#/login">Log in</a></p></form>';
+  document.getElementById("register-form").addEventListener("submit",function(e){
+    e.preventDefault();var f=new FormData(e.target);
+    var name=String(f.get("name")).trim(),contact=String(f.get("contact")).trim(),password=String(f.get("password"));
+    if(DB.users.some(function(u){return u.contact.toLowerCase()===contact.toLowerCase();})){
+      flash("This phone/email already has an account. Log in.","error");renderRegister();return;}
+    var salt=newSalt();
+    hashPassword(password,salt).then(function(hash){
+      var user={id:uid("user"),name:name,contact:contact,role:"customer",status:"active",
+        salt:salt,passwordHash:hash,createdAt:new Date().toISOString()};
+      DB.users.push(user);DB.sessionUserId=user.id;save();
+      flash("Account created. Welcome, "+name+".");location.hash="#/account";
+    });
+  });
+}
+function renderForgot(){
+  app.innerHTML=flashHtml()+'<div class="section-head"><h2>Forgot password</h2></div>'+
+  '<p class="demo-note"><strong>Demo reset:</strong> in the real system the code is sent to your verified phone or email. '+
+  'In this on-device sample build, the code is shown here so you can test the flow. No message is sent.</p>'+
+  '<form class="form panel" id="forgot-form"><label>Phone number or email<input name="contact" required /></label>'+
+  '<button class="btn" type="submit">Send reset code</button></form><div id="reset-box"></div>';
+  document.getElementById("forgot-form").addEventListener("submit",function(e){
+    e.preventDefault();var contact=String(new FormData(e.target).get("contact")).trim();
+    var user=DB.users.filter(function(u){return u.contact.toLowerCase()===contact.toLowerCase();})[0];
+    if(!user){flash("Account not found.","error");renderForgot();return;}
+    var code=String(Math.floor(100000+Math.random()*900000));
+    DB.resetCodes[user.id]={code:code,expiresAt:addDays(new Date(),0.01)};save();
+    document.getElementById("reset-box").innerHTML='<form class="form panel" id="reset-form">'+
+      '<p class="success">Demo reset code for '+esc(user.contact)+': <strong>'+code+'</strong></p>'+
+      '<label>Reset code<input name="code" required inputmode="numeric" /></label>'+
+      '<label>New password<input name="password" type="password" required minlength="6" /></label>'+
+      '<button class="btn green" type="submit">Set new password</button></form>';
+    document.getElementById("reset-form").addEventListener("submit",function(ev){
+      ev.preventDefault();var f=new FormData(ev.target);
+      var saved=DB.resetCodes[user.id];
+      if(!saved||saved.code!==String(f.get("code")).trim()||new Date(saved.expiresAt)<new Date()){
+        flash("Reset code is wrong or expired.","error");renderForgot();return;}
+      var salt=newSalt();
+      hashPassword(String(f.get("password")),salt).then(function(hash){
+        user.salt=salt;user.passwordHash=hash;delete DB.resetCodes[user.id];save();
+        flash("Password changed. Log in with your new password.");location.hash="#/login";
       });
-    }
-    setTimeout(function () { map.invalidateSize(); }, 60);
-  }
-
-  function showRoute(id) {
-    var l = byId(id); if (!l) return;
-    showView("map");
-    initMap();
-    var start = state.userLocation || [window.MAIN_GATE.lat, window.MAIN_GATE.lng];
-    var startName = state.userLocation ? "your location" : "the Main Gate";
-    if (routeLine) map.removeLayer(routeLine);
-    routeLine = L.polyline([start, [l.lat, l.lng]], { color: "#b4532a", weight: 5, dashArray: "8 8" }).addTo(map);
-    map.fitBounds(routeLine.getBounds(), { padding: [50, 50] });
-    if (markers[id]) markers[id].openPopup();
-    var box = $("#route-box");
-    box.hidden = false;
-    box.innerHTML = "<h3>Route to " + esc(l.name) + "</h3>" +
-      '<p class="muted">Follow the dashed line from ' + startName + ". About " + l.walkMinutes +
-      " min walk from the Main Gate. (Sample route — real paths will be added.)</p><ol>" +
-      l.directions.map(function (d) { return "<li>" + esc(d) + "</li>"; }).join("") + "</ol>" +
-      '<p><button class="btn btn-primary" data-open="' + l.id + '">See menu &amp; prices</button></p>';
-    box.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }
-
-  function toggleFav(id) {
-    var i = state.favorites.indexOf(id);
-    if (i >= 0) state.favorites.splice(i, 1); else state.favorites.push(id);
-    localStorage.setItem("campus-lounges-favs", JSON.stringify(state.favorites));
-    renderCards();
-  }
-
-  document.addEventListener("click", function (e) {
-    var nav = e.target.closest("[data-nav]");
-    if (nav) { e.preventDefault(); showView(nav.dataset.nav); return; }
-    var fav = e.target.closest("[data-fav]");
-    if (fav) { toggleFav(fav.dataset.fav); return; }
-    var open = e.target.closest("[data-open]");
-    if (open) { renderDetail(open.dataset.open); return; }
-    var route = e.target.closest("[data-route]");
-    if (route) { showRoute(route.dataset.route); return; }
-    var tab = e.target.closest("[data-menutab]");
-    if (tab) { state.menuTab = tab.dataset.menutab; renderDetail(state.selectedId); return; }
-    var chip = e.target.closest("#filters .chip");
-    if (chip) {
-      state.filter = chip.dataset.filter;
-      document.querySelectorAll("#filters .chip").forEach(function (c) {
-        c.classList.toggle("is-active", c === chip);
-      });
-      renderCards();
-    }
-  });
-
-  $("#search").addEventListener("input", function (e) {
-    state.search = e.target.value; renderCards();
-  });
-
-  $("#locate-btn").addEventListener("click", function () {
-    if (!navigator.geolocation) { alert("Location is not available on this device."); return; }
-    navigator.geolocation.getCurrentPosition(function (pos) {
-      state.userLocation = [pos.coords.latitude, pos.coords.longitude];
-      initMap();
-      if (userMarker) map.removeLayer(userMarker);
-      userMarker = L.marker(state.userLocation).addTo(map).bindPopup("<b>You are here</b>").openPopup();
-      map.setView(state.userLocation, 16);
-      alert("Location found. Now tap a lounge and “Show route” — the line will start from you.");
-    }, function () {
-      alert("Location was not allowed. The route will start from the Main Gate.");
     });
   });
+}
+function accountExtraHtml(user){return "";}
+function renderAccount(){
+  var user=currentUser();
+  if(!user){app.innerHTML=flashHtml()+'<div class="section-head"><h2>Account</h2></div>'+
+    '<section class="panel"><p>Log in to see your profile, contract balance and history.</p>'+
+    '<p><a class="btn" href="#/login">Log in</a> <a class="btn ghost" href="#/register">Create account</a></p></section>'+demoAccountsHtml();return;}
+  app.innerHTML=flashHtml()+'<div class="section-head"><h2>My account</h2><span class="tag green">'+esc(user.role)+'</span></div>'+
+  '<section class="panel"><h3>Profile</h3><form class="form" id="profile-form">'+
+  '<label>Full name<input name="name" value="'+esc(user.name)+'" required /></label>'+
+  '<label>Phone number or email<input name="contact" value="'+esc(user.contact)+'" required /></label>'+
+  '<button class="btn" type="submit">Save profile</button></form>'+
+  '<p class="muted small">Account created: '+fmtDate(user.createdAt)+(user.sample?" · Sample account":"")+'</p>'+
+  '<p><button class="btn dark" id="logout">Log out</button></p></section>'+
+  accountExtraHtml(user)+
+  '<section class="panel"><h3>App</h3><p class="muted">Install Haramaya Lounges on your phone like a mini app.</p>'+
+  '<p><button class="btn green" id="install-btn">Install app</button></p>'+
+  '<p class="muted small" id="install-help">If install does not start, open the browser menu and tap “Install app” or “Add to Home screen”.</p>'+
+  '<hr style="border:0;border-top:1px solid var(--line)" />'+
+  '<p><button class="btn ghost" id="reset-demo">Reset demo data</button></p>'+
+  '<p class="muted small">Reset removes changes saved on this device and brings back the sample data.</p></section>';
+  document.getElementById("profile-form").addEventListener("submit",function(e){
+    e.preventDefault();var f=new FormData(e.target);
+    var name=String(f.get("name")).trim(),contact=String(f.get("contact")).trim();
+    if(DB.users.some(function(u){return u.id!==user.id&&u.contact.toLowerCase()===contact.toLowerCase();})){
+      flash("Another account uses this phone/email.","error");renderAccount();return;}
+    user.name=name;user.contact=contact;save();flash("Profile saved.");renderAccount();
+  });
+  document.getElementById("logout").addEventListener("click",function(){
+    DB.sessionUserId=null;save();flash("Logged out.");location.hash="#/";});
+  document.getElementById("reset-demo").addEventListener("click",function(){
+    if(!confirm("Reset demo data on this device?"))return;
+    localStorage.removeItem(STORE_KEY);DB=seedState();save();
+    ensureDemoUsers().then(function(){flash("Demo data reset.");renderAccount();});
+  });
+  var ib=document.getElementById("install-btn");if(ib)ib.addEventListener("click",installApp);
+}
+function installApp(){toast("Open the browser menu and tap Install app / Add to Home screen.");}
 
-  renderCards();
-  // Deep links: #map or #lounge/<id>
-  if (location.hash === "#map") showView("map");
-  var m = location.hash.match(/^#lounge\/(.+)$/);
-  if (m && byId(m[1])) renderDetail(m[1]);
+/* ---------- stubs replaced in later phases ---------- */
+function renderOffers(){app.innerHTML='<div class="section-head"><h2>Offers</h2></div><p class="empty">Offers come in Phase 2.</p>';}
+function renderContract(){app.innerHTML='<div class="section-head"><h2>Contract</h2></div><p class="empty">Contract accounts come in Phase 3.</p>';}
+function renderMap(){app.innerHTML='<div class="section-head"><h2>Campus map</h2></div><p class="empty">Map comes in Phase 4.</p>';}
+
+/* ---------- router + events ---------- */
+function setActiveNav(name){
+  document.querySelectorAll("[data-nav]").forEach(function(a){
+    a.classList.toggle("is-active",a.getAttribute("data-nav")===name);});
+}
+function route(){
+  var hash=location.hash||"#/",parts=hash.replace(/^#\//,"").split("/").filter(Boolean);
+  mapObj=null;
+  if(!parts.length){setActiveNav("home");renderHome();}
+  else if(parts[0]==="lounge"){setActiveNav("home");ui.menuTab="All";renderDetail(parts[1]);}
+  else if(parts[0]==="offers"){setActiveNav("offers");renderOffers();}
+  else if(parts[0]==="map"){setActiveNav("map");renderMap(parts[1]);}
+  else if(parts[0]==="contract"){setActiveNav("contract");renderContract(parts[1],parts[2]);}
+  else if(parts[0]==="account"){setActiveNav("account");renderAccount();}
+  else if(parts[0]==="login"){setActiveNav("account");renderLogin();}
+  else if(parts[0]==="register"){setActiveNav("account");renderRegister();}
+  else if(parts[0]==="forgot"){setActiveNav("account");renderForgot();}
+  else{setActiveNav("home");renderHome();}
+  window.scrollTo({top:0});
+}
+document.addEventListener("click",function(e){
+  var fav=e.target.closest("[data-fav]");
+  if(fav){var id=fav.getAttribute("data-fav"),i=DB.favorites.indexOf(id);
+    if(i>=0)DB.favorites.splice(i,1);else DB.favorites.push(id);save();route();return;}
+  var chip=e.target.closest("[data-filter]");
+  if(chip){ui.filter=chip.getAttribute("data-filter");renderHome();return;}
+  var tab=e.target.closest("[data-menutab]");
+  if(tab){ui.menuTab=tab.getAttribute("data-menutab");
+    var parts=(location.hash||"").replace(/^#\//,"").split("/");renderDetail(parts[1]);return;}
+});
+document.addEventListener("change",function(e){
+  var c=e.target.closest("[data-compare]");
+  if(c){var id=c.getAttribute("data-compare");
+    if(c.checked&&ui.compare.indexOf(id)<0)ui.compare.push(id);
+    if(!c.checked)ui.compare=ui.compare.filter(function(x){return x!==id;});
+    renderHome();}
+});
+window.addEventListener("hashchange",route);
+load();
+ensureDemoUsers().then(route);
 })();
